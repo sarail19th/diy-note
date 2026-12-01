@@ -1,0 +1,17 @@
+# Python and build output
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+
+# Personal backups
+DeskNote-backup-*.zip
+
+# Local handover material and older program copies
+desknote_handoff.zip
+HANDOFF*.md
+desknotev*.pyw
+
+# Local tool settings
+.claude/

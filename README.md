@@ -1,0 +1,44 @@
+# DeskNote
+
+Translucent sticky notes for the Windows desktop. Python 3 + tkinter, in a single file: `desknote.pyw`.
+
+The name is provisional.
+
+## Run
+
+Double-click `desknote.pyw`, or:
+
+```powershell
+pythonw desknote.pyw
+```
+
+Needs Python 3.8 or later. [Pillow](https://pypi.org/project/pillow/) is optional, but themes and picture backgrounds need it:
+
+```powershell
+python -m pip install pillow
+```
+
+## Features
+
+- Translucent notes with per-note opacity, kept behind other windows unless "Always on top" is set
+- Multiple notes with optional header and date, collapse, resize, view mode and edit mode
+- Per-word formatting, checkboxes, indent, horizontal line, emoji picker
+- Links and folder paths (Ctrl+click in view mode)
+- Themes and picture backgrounds
+- Trash (30 days), backup, startup toggle, uninstall
+
+## Data
+
+Notes are saved every 3 seconds to `~/.desknote/data.json`, with a `.bak` copy. Pictures are stored in `~/.desknote/bg`.
+
+## Build an .exe
+
+Run `build_exe.bat`. It installs PyInstaller and Pillow, then writes `dist\DeskNote.exe`.
+
+## Tests
+
+`tests/t*.py` are tkinter smoke and regression scripts written for Linux (`xvfb-run -a python3 tN.py`). They hardcode `/home/claude/out/desknote.pyw`, so change that path first.
+
+**Do not run them on Windows as they are.** They redirect only `HOME`, which Python on Windows ignores, so they would use your real notes in `~/.desknote`, the real startup entry and any running copy of DeskNote.
+
+Windows-only behaviour has no automated test.
