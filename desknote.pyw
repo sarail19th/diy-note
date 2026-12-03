@@ -1570,6 +1570,8 @@ class NoteWindow:
         m.add_command(label="Duplicate note", command=lambda: self.app.duplicate_note(self))
         if not self.editing:
             m.add_command(label="Edit this note", command=lambda: self.set_editing(True))
+        m.add_separator()
+        m.add_command(label="Quit DeskNote", command=self.app.quit)
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
@@ -1907,9 +1909,22 @@ class NoteWindow:
         b3 = ttk.Button(f, text="♻ Trash", command=self.app.open_trash)
         b3.pack(side="left")
         Tip(b3, "Restore or permanently delete removed notes")
-        b4 = ttk.Button(f, text="App & uninstall…", command=self.app.open_app_dialog)
+        b4 = ttk.Button(f, text="Backup & startup…", command=self.app.open_app_dialog)
         b4.pack(side="left", padx=6)
-        Tip(b4, "Start with Windows, backup, quit, uninstall")
+        Tip(b4, "Start with Windows, back up your notes")
+        r += 1
+        ttk.Separator(P).grid(row=r, column=0, sticky="ew", pady=4)
+        r += 1
+        ttk.Label(P, text="DeskNote", font=(UI, 10, "bold")).grid(row=r, column=0, **pad)
+        r += 1
+        f = ttk.Frame(P)
+        f.grid(row=r, column=0, **pad)
+        b5 = ttk.Button(f, text="Quit DeskNote", command=self.app.quit)
+        b5.pack(side="left")
+        Tip(b5, "Close all notes. Nothing is deleted")
+        b6 = ttk.Button(f, text="Restart", command=self.app.restart)
+        b6.pack(side="left", padx=6)
+        Tip(b6, "Close DeskNote and open it again")
         r += 1
         ttk.Button(d, text="Done", command=self._close_settings).pack(anchor="e", padx=10, pady=8)
         d.update_idletasks()
@@ -2039,13 +2054,53 @@ class App:
         self.root.after(500, self.poll_lock)
 
     def quit(self):
-        k = len(self.notes)
-        if messagebox.askyesno("Close all notes and quit?",
-                               "Close all %d note%s and quit DeskNote?\n\nNothing is deleted. Your notes are saved "
-                               "and come back next time you start DeskNote.\n\nTo remove just one note, "
-                               "use ✖ Remove on that note instead." % (k, "" if k == 1 else "s")):
+        """Ask once, then close every note. Nothing is deleted."""
+        d = getattr(self, "quit_win", None)
+        if d and d.winfo_exists():
+            d.lift()
+            return
+        d = self.quit_win = tk.Toplevel(self.root)
+        d.title("Quit DeskNote?")
+        d.attributes("-topmost", True)
+        d.resizable(False, False)
+        ttk.Label(d, text="Nothing is deleted. Your notes come back next time.").pack(padx=16, pady=(14, 8))
+
+        def go():
             self.save(manual=True)
             self.root.destroy()
+        bt = ttk.Frame(d)
+        bt.pack(anchor="e", padx=13, pady=(4, 12))
+        yes = ttk.Button(bt, text="Quit", command=go)
+        yes.pack(side="left", padx=3)
+        ttk.Button(bt, text="Cancel", command=d.destroy).pack(side="left", padx=3)
+        yes.bind("<Return>", lambda e: go())
+        d.bind("<Escape>", lambda e: d.destroy())
+        d.update_idletasks()  # open next to the pointer, fully on screen
+        x = min(d.winfo_pointerx() - 40, d.winfo_screenwidth() - d.winfo_reqwidth() - 20)
+        y = min(d.winfo_pointery() - 20, d.winfo_screenheight() - d.winfo_reqheight() - 80)
+        d.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        yes.focus_force()
+
+    def restart(self):
+        """Save, then close and open DeskNote again."""
+        prog = self.program_path()
+        if not os.path.exists(prog):
+            messagebox.showwarning("DeskNote", "Cannot restart: the program file is no longer here:\n%s" % prog)
+            return
+        self.save(manual=True)
+        lock = getattr(self, "lock", None)
+        if lock:
+            lock.close()  # free the single-instance port for the new copy
+        cmd = [prog] if getattr(sys, "frozen", False) else [sys.executable, prog]
+        try:
+            # the variable stops a packaged .exe from reusing this copy's temporary folder
+            subprocess.Popen(cmd, close_fds=True, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
+        except OSError as ex:
+            if lock:
+                self.lock = single_instance() or lock
+            messagebox.showerror("DeskNote", "Could not restart DeskNote:\n%s" % ex)
+            return
+        self.root.destroy()
 
     # ---- app settings / uninstall
     def program_path(self):
@@ -2059,7 +2114,7 @@ class App:
             except tk.TclError:
                 self.app_win = None
         d = self.app_win = tk.Toplevel(self.root)
-        d.title("DeskNote - App & uninstall")
+        d.title("DeskNote - Backup & startup")
         d.attributes("-topmost", True)
         d.resizable(False, False)
         d.protocol("WM_DELETE_WINDOW", lambda: (d.destroy(), setattr(self, "app_win", None)))
@@ -2090,11 +2145,6 @@ class App:
             note("Untick this to stop DeskNote from opening by itself. Your notes are not affected.")
         else:
             note("Only available on Windows.")
-        head("Stop DeskNote")
-        ttk.Button(d, text="Close all notes and quit", command=self.quit).grid(row=r, column=0, **pad)
-        r += 1
-        note("Closes EVERY note (nothing is deleted; they come back next time you start DeskNote). "
-             "To remove just one note, use ✖ Remove on that note.")
         head("Your notes")
         f = ttk.Frame(d)
         f.grid(row=r, column=0, **pad)
@@ -2103,14 +2153,20 @@ class App:
         r += 1
         note("A backup is one .zip file with all notes and pictures. To move notes to another PC, copy the "
              "'.desknote' folder with DeskNote closed.")
-        head("Uninstall")
-        ttk.Button(d, text="Uninstall DeskNote…", command=lambda: self.uninstall(d)).grid(row=r, column=0, **pad)
-        r += 1
-        note("Removes the startup entry and the program file. Your notes are kept unless you choose to delete them.")
         head("About")
         note("Version %s\nProgram: %s\nNotes folder: %s" % (APP_VERSION, self.program_path(), APP_DIR))
-        ttk.Button(d, text="Close", command=lambda: (d.destroy(), setattr(self, "app_win", None))).grid(
-            row=r, column=0, padx=12, pady=10, sticky="e")
+        ttk.Separator(d).grid(row=r, column=0, sticky="ew", padx=12, pady=(8, 0))
+        r += 1
+        f = ttk.Frame(d)
+        f.grid(row=r, column=0, padx=12, pady=10, sticky="ew")
+        # deliberately quiet: a small link, away from the everyday buttons (it still asks before acting)
+        link = ttk.Label(f, text="Uninstall DeskNote…", font=(UI, 8, "underline"), foreground="#666666",
+                         cursor="hand2", takefocus=True)
+        link.pack(side="left")
+        for ev in ("<Button-1>", "<Return>", "<space>"):
+            link.bind(ev, lambda e: self.uninstall(d))
+        Tip(link, "Remove the startup entry and the program file. You choose whether to keep your notes")
+        ttk.Button(f, text="Close", command=lambda: (d.destroy(), setattr(self, "app_win", None))).pack(side="right")
 
     def backup(self, parent):
         self.save(manual=True)
@@ -2337,7 +2393,7 @@ def main():
             r = tk.Tk()
             r.withdraw()
             messagebox.showwarning("DeskNote", "Could not close the running DeskNote.\n"
-                                   "Use the gear \u2699 \u2192 App \u2192 'Close all notes and quit', then start again.")
+                                   "Quit it from its gear \u2699 menu, then start again.")
             return
     app = App()
     app.lock = lock

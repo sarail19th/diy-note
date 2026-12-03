@@ -19,7 +19,7 @@ def find(wd,text):
         if isinstance(ch,ttk.Button) and ch.cget("text")==text: return ch
         x=find(ch,text)
         if x: return x
-print("buttons present:", [t for t in ("✖ Remove this note","⧉ Duplicate note","♻ Trash","App & uninstall…","Quit DeskNote") if find(b.settings,t)])
+print("buttons present:", [t for t in ("✖ Remove this note","⧉ Duplicate note","♻ Trash","Backup & startup…","Quit DeskNote","Restart") if find(b.settings,t)])
 find(b.settings,"✖ Remove this note").invoke(); pump()
 print("notes left:",[x.n["header"] for x in app.notes], "trash:",len(app.store.data["trash"]), "settings closed:", b.settings is None or not b.settings.winfo_exists() if b.settings else True)
-app.quit(); print("quit prompt:", asked[-1].split("\n")[0])
+app.quit(); print("quit prompt:", app.quit_win.title())
