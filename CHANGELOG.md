@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- The date on a note's top bar is shorter ("3 Dec") so the header has more room; point at it for the full date and time
-- A ✕ button at the top right of each note removes it (it asks first, with No preselected, and the note goes to Trash); Edit and Settings moved to the top left, and Remove left the edit toolbar
+- The date added is shorter ("Added 3 Dec") and sits at the bottom beside "Saved", so the header has more room; point at it for the full date and time (a collapsed note shows it on its top bar)
+- Edit is at the bottom right of the writing area and a new ＋ (new note) button at the bottom left, both shown under the mouse; "New note" is also in the right-click menu
+- The mouse shows four arrows over the parts of the top bar that move the note
+- A ✕ button at the top right of each note removes it (it asks first, with No preselected, and the note goes to Trash); Settings moved to the top left, and Remove left the edit toolbar
 - Look tab: plain color, theme and picture are one "Background" group with a button showing which is in use; options that do not apply are greyed out, and your last picture comes back with its writing area
 - Note settings redesigned: coloured tabs with icons, pictures on the buttons and in the instructions, and a percentage under the Frame width and Opacity sliders
 - Choose the default English and Thai fonts and sizes for new notes (Text & Thai tab), with a preview; the English font and size of a note can be set there too

@@ -2,7 +2,8 @@
 
 Run: double-click desknote.pyw   (needs Python 3.8+ from python.org; nothing else to install)
 
-View mode  : a plain note. Hover the top bar for  ✎ (edit),  ⚙ (appearance)  and  ✕ (remove).
+View mode  : a plain note. Hover it for  ⚙ (appearance)  and  ✕ (remove)  on the top bar,
+             ✎ (edit)  at the bottom right and  ＋ (new note)  at the bottom left.
              Drag anywhere on the top bar to move. Drag the folded corner to resize.
              Click ☐ to tick it. Ctrl+click a link or folder path to open it.
              Double-click the text (or click ✎) to edit.
@@ -815,6 +816,7 @@ class NoteWindow:
         self._extra = 0
         self.rescan_job = None
         self.settings = None
+        self._status = ""
         self.hrs = {}
         self.cwin = None
         self.fitting = False
@@ -885,7 +887,6 @@ class NoteWindow:
         self.bar.pack(side="top", fill="x")
         self.btn_col = self._lbl("▾", self.toggle_collapse, "Collapse / expand this note", always=True)
         self.btn_gear = self._lbl("⚙", self.open_settings, "Appearance & settings")
-        self.btn_edit = self._lbl("✎", self.toggle_edit, "Edit this note")
         # alone at the far right, away from edit and settings, so it is not clicked by habit
         self.btn_x = self._lbl("✕", self.click_remove, "Remove note (goes to Trash)")
         self.x_hot = False
@@ -899,16 +900,24 @@ class NoteWindow:
         self.title_lbl = tk.Label(self.bar, anchor="w", font=(UI, 11, "bold"))
         self.drag = tk.Label(self.bar, text="", anchor="w", font=(UI, 9))
         for wd in (self.bar, self.date_lbl, self.drag, self.title_lbl):
+            wd.config(cursor="fleur")  # four arrows: these parts drag the note
             wd.bind("<ButtonPress-1>", self.drag_start)
             wd.bind("<B1-Motion>", self.drag_move)
         Tip(self.title_lbl, "Drag to move the note")
         self.date_tip = Tip(self.date_lbl, "")  # the full date and time
         self.bottom = tk.Frame(o)
-        self.status = tk.Label(self.bottom, text="", font=(UI, 8), anchor="w")
-        self.status.pack(side="left", padx=8)
         self.grip = tk.Canvas(self.bottom, width=26, height=22, highlightthickness=0,
                               cursor=("size_nw_se" if IS_WIN else "bottom_right_corner"))
-        self.grip.pack(side="right")
+        self.grip.pack(side="right")  # packed first, so a narrow note never loses it
+        self.btn_new = tk.Label(self.bottom, text="＋", cursor="hand2", padx=7, pady=0, bd=0,
+                                font=(UI, 11, "bold"))
+        self.btn_new.pack(side="left")
+        self.btn_new.bind("<Button-1>", lambda e: self.app.new_note() if (self.hover or self.editing) else None)
+        Tip(self.btn_new, "New note (Ctrl+N)")
+        self.date_foot = tk.Label(self.bottom, font=(UI, 8), bd=0)
+        self.foot_tip = Tip(self.date_foot, "")
+        self.status = tk.Label(self.bottom, text="", font=(UI, 8), anchor="w")
+        self.status.pack(side="left", padx=(4, 8))
         self.grip.bind("<ButtonPress-1>", self.rs_start)
         self.grip.bind("<B1-Motion>", self.rs_move)
         Tip(self.grip, "Drag the folded corner to resize")
@@ -955,6 +964,11 @@ class NoteWindow:
         t.bind("<Control-u>", lambda e: (self.toggle_fmt("underline"), "break")[1])
         for wd in (self.bar, self.text):
             wd.bind("<Button-1>", self.activate, add="+")
+        # floats in the bottom right corner of the writing area, only while wanted (see place_edit)
+        self.btn_edit = tk.Label(t, text="✎", cursor="hand2", padx=5, pady=0, bd=0, highlightthickness=1,
+                                 font=(UI, 12, "bold"))
+        self.btn_edit.bind("<Button-1>", lambda e: self.toggle_edit())
+        self.edit_tip = Tip(self.btn_edit, "Edit this note")
 
     def _lbl(self, text, cmd, tip, always=False):
         lb = tk.Label(self.bar, text=text, cursor="hand2", padx=7, font=(UI, 12, "bold"))
@@ -1327,18 +1341,24 @@ class NoteWindow:
 
     def layout_bar(self):
         n = self.n
-        for wd in (self.btn_col, self.btn_gear, self.btn_edit, self.btn_x, self.date_lbl, self.title,
+        for wd in (self.btn_col, self.btn_gear, self.btn_x, self.date_lbl, self.date_foot, self.title,
                    self.title_lbl, self.drag):
             wd.pack_forget()
         self.btn_col.pack(side="left")
         if not n["collapsed"]:  # a collapsed note is only its top bar: no remove button there
             self.btn_x.pack(side="right")
-            self.btn_edit.pack(side="left")
         self.btn_gear.pack(side="left")
         if n["show_date"]:
-            self.date_lbl.config(text=short_date(n["created"]))
-            self.date_tip.text = "Added " + pretty_date(n["created"])
-            self.date_lbl.pack(side="right", padx=4)
+            full = "Added " + pretty_date(n["created"])
+            if n["collapsed"]:  # no bottom strip to show it in
+                self.date_lbl.config(text=short_date(n["created"]))
+                self.date_tip.text = full
+                self.date_lbl.pack(side="right", padx=4)
+            else:
+                self.date_foot.config(text="Added " + short_date(n["created"]))
+                self.foot_tip.text = full
+                self.date_foot.pack(side="left", padx=(2, 0), before=self.status)
+        self.paint_status()
         if n["show_header"]:
             if self.editing:
                 self.title.pack(side="left", fill="x", expand=True, padx=(2, 0), pady=3)
@@ -1355,8 +1375,16 @@ class NoteWindow:
     def show_btns(self, v):
         c = self.fg if (v or self.editing) else self.barbg
         self.btn_gear.config(fg=c)
-        self.btn_edit.config(fg=c)
+        self.btn_new.config(fg=self.fg if (v or self.editing) else self.n["color"])
         self.paint_x()
+        self.place_edit(v)
+
+    def place_edit(self, v):
+        """The edit button covers a little text, so it is there only under the mouse or while editing."""
+        if (v or self.editing) and not self.n["collapsed"]:
+            self.btn_edit.place(relx=1.0, rely=1.0, anchor="se", x=-3, y=-3, bordermode="outside")
+        else:
+            self.btn_edit.place_forget()
 
     def paint_x(self):
         """Remove button: shown only under the mouse, red when pointed at."""
@@ -1385,7 +1413,7 @@ class NoteWindow:
         edge = shade(bg, 1.7 if dark else 0.78)
         btnbg = shade(bar, 1.25 if dark else 1.1)
         self.outer.config(bg=bg, highlightbackground=edge, highlightcolor=edge)
-        for wd in (self.bar, self.btn_col, self.btn_gear, self.btn_edit, self.date_lbl, self.drag,
+        for wd in (self.bar, self.btn_col, self.btn_gear, self.date_lbl, self.drag,
                    self.title_lbl, self.tools):
             wd.config(bg=bar)
         self.btn_col.config(fg=fg)
@@ -1395,6 +1423,8 @@ class NoteWindow:
         self.title.config(bg=bar, fg=fg, insertbackground=fg, disabledbackground=bar)
         self.bottom.config(bg=bg)
         self.status.config(bg=bg, fg=sub)
+        self.date_foot.config(bg=bg, fg=sub)
+        self.btn_new.config(bg=bg)
         for rowf in self.tools.winfo_children():
             rowf.config(bg=bar)
             for wd in rowf.winfo_children():
@@ -1415,6 +1445,8 @@ class NoteWindow:
         self.linkfg = "#7ab8ff" if is_dark(self.tbg) else "#1a5fd0"
         self.canvas.config(bg=bg)
         self.text.config(bg=self.tbg, fg=self.tfg, insertbackground=self.tfg, font=(n["font"], n["size"]))
+        corner = shade(self.tbg, 1.5 if is_dark(self.tbg) else 0.92)
+        self.btn_edit.config(bg=corner, fg=self.tfg, highlightbackground=edge, highlightcolor=edge)
         self.refresh_tags()
         self.refresh_hrs()
         if hasattr(self, "title_lbl"):
@@ -1613,7 +1645,7 @@ class NoteWindow:
         self.n["font"] = fam
         self.drop_fmt("family")
         self.apply_theme()
-        self.status.config(text="Font set for the whole note")
+        self.set_status("Font set for the whole note")
         self.settings_changed()
 
     def set_size(self, v):
@@ -1623,13 +1655,13 @@ class NoteWindow:
         self.n["size"] = int(v)
         self.drop_fmt("size")
         self.apply_theme()
-        self.status.config(text="Size set for the whole note")
+        self.set_status("Size set for the whole note")
         self.settings_changed()
 
     def set_thai_font(self, fam):
         self.n["thai_font"] = fam
         self.apply_thai()
-        self.status.config(text="Thai font set")
+        self.set_status("Thai font set")
         self.settings_changed()
 
     def note_fonts(self):
@@ -1654,7 +1686,7 @@ class NoteWindow:
             self.apply_theme()
         else:
             self.apply_thai()
-        self.status.config(text="Font set for the whole note")
+        self.set_status("Font set for the whole note")
         self.settings_changed()
 
     def settings_changed(self):
@@ -1667,7 +1699,7 @@ class NoteWindow:
         t = self.text
         r = t.tag_ranges("sel")
         if not r:
-            self.status.config(text="Select some words first")
+            self.set_status("Select some words first")
             return []
         i, e = t.index(r[0]), t.index(r[1])
         runs = []
@@ -1711,7 +1743,7 @@ class NoteWindow:
 
     def pick_color(self):
         if not self.text.tag_ranges("sel"):
-            self.status.config(text="Select some words first")
+            self.set_status("Select some words first")
             return
         c = colorchooser.askcolor(parent=self.dialog_parent(), title="Text color")
         if c and c[1]:
@@ -1813,7 +1845,7 @@ class NoteWindow:
                 self.rescan_job = self.win.after(400, self.rescan)
 
     def touch(self):
-        self.status.config(text="Editing…")
+        self.set_status("Editing…")
 
     def indent(self, back):
         t = self.text
@@ -1962,6 +1994,7 @@ class NoteWindow:
             m.add_command(label="Paste", command=lambda: t.event_generate("<<Paste>>"))
         m.add_command(label="Select all", command=lambda: t.tag_add("sel", "1.0", "end-1c"))
         m.add_separator()
+        m.add_command(label="New note", command=self.app.new_note)
         m.add_command(label="Duplicate note", command=lambda: self.app.duplicate_note(self))
         if not self.editing:
             m.add_command(label="Edit this note", command=lambda: self.set_editing(True))
@@ -2012,7 +2045,7 @@ class NoteWindow:
         self.layout_bar()
 
     def btn_edit_tip(self, on):
-        pass
+        self.edit_tip.text = "Done editing" if on else "Edit this note"
 
     def insert_checks(self):
         t = self.text
@@ -2111,8 +2144,13 @@ class NoteWindow:
             n["h"] = self.win.winfo_height() - (self._extra if self.editing else 0)
 
     def set_status(self, s):
+        self._status = s
+        self.paint_status()
+
+    def paint_status(self):
+        dot = "·  " if self._status and self.n["show_date"] else ""
         try:
-            self.status.config(text=s)
+            self.status.config(text=dot + self._status)
         except tk.TclError:
             pass
 
