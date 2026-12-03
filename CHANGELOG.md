@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: English fonts that also have Thai letters (Playpen Sans Thai, the TH and MN fonts and others) were treated as having none; Thai now uses the same font, and Text & Thai says the Thai font and Size % are not used
 - Removing a note with no header, no text and no picture of yours no longer asks, and does not put it in Trash
 - Optional "DeskNote" entry, with a pinned-note icon, in the right-click New menu (turn it on in Backup & startup); the note appears where you clicked
 - The date added is shorter ("Added 3 Dec") and sits at the bottom beside "Saved", so the header has more room; point at it for the full date and time (a collapsed note shows it on its top bar)

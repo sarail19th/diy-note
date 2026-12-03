@@ -62,7 +62,7 @@ DRIVE_RE = re.compile(r'(?<![\w"])[A-Za-z]:\\[^\s"<>|*?]*')
 UNC_RE = re.compile(r'(?<![\w"\\])\\\\[^\s"<>|*?\\]+(?:\\[^\s"<>|*?]+)*')
 CHECK_RE = re.compile(r"^(\s*)([☐☑]) (.*)$")
 THAI_RE = re.compile(r"[\u0E00-\u0E7F]+")
-# fonts that draw Thai themselves (no fallback needed)
+# fonts that draw Thai themselves (no fallback needed); Windows is asked, this list is for elsewhere
 THAI_NATIVE = {"Tahoma", "Leelawadee UI", "Leelawadee", "Angsana New", "Cordia New", "Browallia New",
                "TH Sarabun New", "THSarabunNew", "Mali", "Itim", "Sriracha", "Kodchasan", "Charm"}
 
@@ -280,6 +280,52 @@ def installed_fonts():
 def cute_installed():
     have = set(installed_fonts())
     return [f for f in CUTE if f in have]
+
+
+_has_thai = {}
+
+
+def has_thai(family):
+    """True if the font draws Thai itself, so Thai needs no other font and no scaling."""
+    if not IS_WIN:
+        return family in THAI_NATIVE
+    if family not in _has_thai:
+        _has_thai[family] = _ask_windows_thai(family)
+    return _has_thai[family]
+
+
+def _ask_windows_thai(family):
+    """Both checks are needed: symbol and old bitmap fonts return glyphs for Thai codes, and some fonts
+    claim Thai in their signature without having the letters."""
+    W = ctypes.wintypes
+    gdi = ctypes.WinDLL("gdi32")  # a private copy, so the types set here affect nothing else
+    gdi.CreateCompatibleDC.restype, gdi.CreateCompatibleDC.argtypes = W.HDC, [W.HDC]
+    gdi.CreateFontW.restype = W.HFONT
+    gdi.CreateFontW.argtypes = [ctypes.c_int] * 5 + [W.DWORD] * 8 + [W.LPCWSTR]
+    gdi.SelectObject.restype, gdi.SelectObject.argtypes = W.HGDIOBJ, [W.HDC, W.HGDIOBJ]
+    gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [W.HGDIOBJ], [W.HDC]
+    gdi.GetTextFaceW.argtypes = [W.HDC, ctypes.c_int, W.LPWSTR]
+    gdi.GetTextCharsetInfo.argtypes = [W.HDC, ctypes.c_void_p, W.DWORD]
+    gdi.GetGlyphIndicesW.restype = W.DWORD
+    gdi.GetGlyphIndicesW.argtypes = [W.HDC, W.LPCWSTR, ctypes.c_int, ctypes.POINTER(W.WORD), W.DWORD]
+    dc = gdi.CreateCompatibleDC(None)
+    font = gdi.CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, family)
+    old = gdi.SelectObject(dc, font)
+    try:
+        face = ctypes.create_unicode_buffer(64)
+        gdi.GetTextFaceW(dc, 64, face)
+        if face.value.lower() != family.lower():  # not installed: Windows picked a substitute
+            return False
+        signature = (W.DWORD * 6)()
+        gdi.GetTextCharsetInfo(dc, signature, 0)
+        sample = "กสิ่"
+        glyphs = (W.WORD * len(sample))()
+        gdi.GetGlyphIndicesW(dc, sample, len(sample), glyphs, 1)  # 1: mark missing letters 0xFFFF
+        return bool(signature[0] & (1 << 24)) and all(g != 0xFFFF for g in glyphs)  # bit 24: Thai
+    finally:
+        gdi.SelectObject(dc, old)
+        gdi.DeleteObject(font)
+        gdi.DeleteDC(dc)
 
 
 class Tip:
@@ -1558,7 +1604,7 @@ class NoteWindow:
                     while j < b and self.fmt_at("%d.%d" % (ln, j)) == ft:
                         j += 1
                     d = json.loads(ft[2:]) if ft else {}
-                    if d.get("family", n["font"]) not in THAI_NATIVE:
+                    if not has_thai(d.get("family", n["font"])):
                         size = max(6, int(round(d.get("size", n["size"]) * scale)))
                         font = [fam, size]
                         style = " ".join(k for k in ("bold", "italic") if d.get(k))
@@ -2467,8 +2513,9 @@ class NoteWindow:
         hint.grid(row=2, column=0, padx=10, pady=(2, 0), sticky="w")
 
         def refresh_hint():
-            if n["font"] in THAI_NATIVE:
-                hint.config(text="This English font has Thai letters, so Thai uses the same font.")
+            if has_thai(n["font"]):
+                hint.config(text="This English font has Thai letters, so Thai uses the same font.\n"
+                                 "The Thai font and Size % above are not used.")
             else:
                 hint.config(text="%s has no Thai letters, so Thai uses the Thai font.\n"
                                  "Size %% makes Thai match the English size." % n["font"])
@@ -2490,7 +2537,7 @@ class NoteWindow:
             rows_refresh()
             v = app.default_fonts()
             size = min(28, int(v["size"]))  # keep very large sizes inside the window
-            thai = (v["font"], size) if v["font"] in THAI_NATIVE else (
+            thai = (v["font"], size) if has_thai(v["font"]) else (
                 v["thai_font"], max(6, int(round(size * float(v["thai_scale"])))))
             prev.delete("all")
             parts = (("en", "Hello, list 123  ", (v["font"], size)),
