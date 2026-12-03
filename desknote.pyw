@@ -7,12 +7,14 @@ View mode  : a plain note. Hover it for  ⚙ (appearance)  and  ✕ (remove)  on
              Drag anywhere on the top bar to move. Drag the folded corner to resize.
              Click ☐ to tick it. Ctrl+click a link or folder path to open it.
              Double-click the text (or click ✎) to edit.
+Desktop    : optionally, right-click > New > DeskNote (Backup & startup turns it on).
 Edit mode  : toolbars appear on the note (Format / Insert / Note). Click ✔ when done.
 Data is saved automatically (every 3 s) to  ~/.desknote/data.json
 Removed notes go to Trash for 30 days.
 """
 import copy
 import ctypes
+import ctypes.wintypes
 import json
 import os
 import re
@@ -41,6 +43,11 @@ OLD_CFG = os.path.join(os.path.expanduser("~"), ".desknote.json")
 BG_DIR = os.path.join(APP_DIR, "bg")
 APP_VERSION = "2026.12"
 LOCK_PORT = 47653
+# "DeskNote" in the right-click New menu, for this Windows user only. That menu lists file types,
+# so this is a made-up one that runs a command instead of creating a file
+NEW_EXT = r"Software\Classes\.desknotenew"
+NEW_TYPE = "DeskNote.NewNote"
+NEW_TYPE_KEY = r"Software\Classes\DeskNote.NewNote"
 TRASH_DAYS = 30
 
 PALETTE = ["#fff3a0", "#ffd6e0", "#c9f2c7", "#bfe3ff", "#e3d4ff", "#ffe0b8", "#e8e8e8", "#2b2b2b"]
@@ -118,21 +125,90 @@ def startup_path():
                         "Start Menu", "Programs", "Startup", "DeskNote.vbs")
 
 
+def launch_parts():
+    """The program (and script) that starts DeskNote without a console window."""
+    if getattr(sys, "frozen", False):  # running as DeskNote.exe
+        return [sys.executable]
+    py = sys.executable
+    pyw = py[:-10] + "pythonw.exe" if py.lower().endswith("python.exe") else py
+    return [pyw, os.path.abspath(__file__)]
+
+
 def set_startup(on):
     p = startup_path()
     if not on:
         if os.path.exists(p):
             os.remove(p)
         return
-    if getattr(sys, "frozen", False):  # running as DeskNote.exe
-        cmd = '"' + '""' + sys.executable + '""' + '"'
-    else:
-        py = sys.executable
-        pyw = py[:-10] + "pythonw.exe" if py.lower().endswith("python.exe") else py
-        script = os.path.abspath(__file__)
-        cmd = '"' + '""' + pyw + '""' + " " + '""' + script + '""' + '"'
+    cmd = '"' + " ".join('""%s""' % part for part in launch_parts()) + '"'
     with open(p, "w", encoding="utf-8") as f:
         f.write('CreateObject("WScript.Shell").Run ' + cmd + ", 0, False\n")
+
+
+def menu_command():
+    return " ".join('"%s"' % part for part in launch_parts()) + " --new"
+
+
+def menu_icon():
+    """The New menu picture: a yellow note with a red push pin (needs Pillow)."""
+    im = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    paper, edge, fold = "#ffe46b", "#b8860b", "#ffc933"
+    shape = [(90, 200), (934, 200), (934, 664), (664, 934), (90, 934)]
+    corner = [(664, 934), (664, 664), (934, 664)]
+    d.polygon(shape, fill=paper)
+    d.polygon(corner, fill=fold)
+    for pts in (shape + shape[:1], corner):
+        d.line(pts, fill=edge, width=56, joint="curve")
+    for x, y in shape:  # rounded corners
+        d.ellipse((x - 27, y - 27, x + 27, y + 27), fill=edge)
+    for y, end in ((480, 780), (660, 540)):  # two lines of writing
+        d.rounded_rectangle((220, y, end, y + 76), 38, fill=edge)
+    d.ellipse((362, 30, 662, 330), fill="#f0524f", outline="#9c2320", width=44)
+    d.ellipse((432, 90, 512, 170), fill="#ffb9b7")
+    return im.resize((256, 256), Image.LANCZOS)
+
+
+def menu_icon_path():
+    return os.path.join(APP_DIR, "menu.ico")
+
+
+def desktop_menu_on():
+    """True if the New menu entry exists and starts this copy of DeskNote."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, NEW_EXT + r"\ShellNew") as k:
+            return winreg.QueryValueEx(k, "Command")[0] == menu_command()
+    except (ImportError, OSError):
+        return False
+
+
+def set_desktop_menu(on):
+    import winreg
+    user = winreg.HKEY_CURRENT_USER
+    icon = menu_icon_path()
+    if on:
+        winreg.SetValue(user, NEW_EXT, winreg.REG_SZ, NEW_TYPE)
+        winreg.SetValue(user, NEW_TYPE_KEY, winreg.REG_SZ, "DeskNote")  # the menu text
+        if HAVE_PIL:  # without it Windows shows a blank page
+            os.makedirs(APP_DIR, exist_ok=True)
+            menu_icon().save(icon, format="ICO", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 256)])
+            winreg.SetValue(user, NEW_TYPE_KEY + r"\DefaultIcon", winreg.REG_SZ, icon)
+        with winreg.CreateKey(user, NEW_EXT + r"\ShellNew") as k:
+            winreg.SetValueEx(k, "Command", 0, winreg.REG_SZ, menu_command())
+    else:
+        # the first removes the menu item; the others stay if Windows has added keys inside them
+        if os.path.exists(icon):
+            os.remove(icon)
+        for key in (NEW_EXT + r"\ShellNew", NEW_EXT, NEW_TYPE_KEY + r"\DefaultIcon", NEW_TYPE_KEY):
+            try:
+                winreg.DeleteKey(user, key)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                if key.endswith("ShellNew"):
+                    raise
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # tell Windows file types changed
 
 
 # ------------------------------------------------------------------ storage
@@ -2530,6 +2606,7 @@ class App:
         for n in list(self.store.data["notes"]):
             n.setdefault("font", UI)
             self.notes.append(NoteWindow(self, n))
+        self.first_run = not self.notes
         if not self.notes:
             self.new_note()
         self.root.after(3000, self.autosave_loop)
@@ -2545,9 +2622,11 @@ class App:
         v["thai_font"] = resolve_thai(v.get("thai_font"), v["font"])
         return v
 
-    def new_note(self):
+    def new_note(self, at=None):
         x, y = 520, 40
-        if self.notes:
+        if at:
+            x, y = at
+        elif self.notes:
             last = self.notes[-1].n
             x, y = last["x"] + 30, last["y"] + 30
         n = new_note_data(x, y)
@@ -2557,6 +2636,23 @@ class App:
         w = NoteWindow(self, n)
         self.notes.append(w)
         w.set_editing(True)
+        return w
+
+    def new_note_from_desktop(self, at=None):
+        """Asked for from the desktop menu: put it where the click was, ready to type."""
+        w = self.new_note(at)
+        win, n = w.win, w.n
+        # keep the whole note, toolbar included, on the screen and above the taskbar. The size is
+        # worked out from the note, as a window this new does not always report its own yet
+        width, height = max(w._forced_w, n["w"]), n["h"] + w._extra
+        x = max(0, min(n["x"], win.winfo_screenwidth() - width))
+        y = max(0, min(n["y"], win.winfo_screenheight() - height - 60))
+        win.geometry("%dx%d+%d+%d" % (width, height, x, y))
+        win.update()
+        win.lift()
+        if IS_WIN:
+            ctypes.windll.user32.SetForegroundWindow(w.hwnd())
+        w.text.focus_force()
 
     def duplicate_note(self, w):
         w.sync()
@@ -2628,7 +2724,7 @@ class App:
             c, _ = self.lock.accept()
             try:
                 c.settimeout(0.5)
-                msg = c.recv(16)
+                msg = c.recv(64)
             except OSError:
                 msg = b""
             c.close()
@@ -2637,6 +2733,12 @@ class App:
                 self.lock.close()
                 self.root.destroy()
                 return
+            if msg.startswith(b"NEW"):
+                try:
+                    at = tuple(int(v) for v in msg.split()[1:3])
+                except ValueError:
+                    at = ()
+                self.root.after_idle(self.new_note_from_desktop, at if len(at) == 2 else None)
         except (BlockingIOError, OSError):
             pass
         self.root.after(500, self.poll_lock)
@@ -2738,6 +2840,20 @@ class App:
                             command=setst, style="W.TCheckbutton").grid(row=r, column=0, **pad)
             r += 1
             note("Untick this to stop DeskNote from opening by itself. Your notes are not affected.")
+            head("Desktop menu")
+            menu = tk.BooleanVar(value=desktop_menu_on())
+
+            def setmenu():
+                try:
+                    set_desktop_menu(menu.get())
+                except Exception as ex:
+                    messagebox.showerror("DeskNote", "Could not change the desktop menu:\n%s" % ex, parent=d)
+                    menu.set(desktop_menu_on())
+            ttk.Checkbutton(d, text="Add \u201cDeskNote\u201d to the right-click New menu", variable=menu,
+                            command=setmenu, style="W.TCheckbutton").grid(row=r, column=0, **pad)
+            r += 1
+            note("Right-click the desktop, then New. It is listed in folders too. If it does not appear, "
+                 "sign out of Windows and back in.")
         else:
             note("Only available on Windows.")
         head("Your notes")
@@ -2787,7 +2903,8 @@ class App:
         top.attributes("-topmost", True)
         top.resizable(False, False)
         ttk.Label(top, wraplength=440, justify="left", text=(
-            "This will:\n  1. Stop DeskNote from starting with Windows\n  2. Close DeskNote\n"
+            "This will:\n  1. Stop DeskNote from starting with Windows and remove its New menu entry\n"
+            "  2. Close DeskNote\n"
             "  3. Delete the program file:\n       %s\n\nYour %d note(s) and pictures stay in:\n       %s"
             % (prog, n_notes, APP_DIR))).pack(padx=14, pady=(12, 6), anchor="w")
         wipe = tk.BooleanVar(value=False)
@@ -2809,6 +2926,7 @@ class App:
             try:
                 if IS_WIN:
                     set_startup(False)
+                    set_desktop_menu(False)
             except Exception:
                 pass
             self.finish_uninstall(prog, wipe.get())
@@ -2964,13 +3082,38 @@ def ask_running_to_quit():
     return single_instance()
 
 
+def pointer():
+    """Where the mouse is on the screen (Windows), else None."""
+    if not IS_WIN:
+        return None
+    pt = ctypes.wintypes.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def ask_running_for_note(at):
+    """Ask the DeskNote that is already open for a new note. False if it could not be reached."""
+    try:
+        if IS_WIN:
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # let it bring the note to the front
+        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=1) as c:
+            c.sendall(b"NEW %d %d" % at if at else b"NEW")
+        return True
+    except OSError:
+        return False
+
+
 def main():
     if IS_WIN:
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
+    want_note = "--new" in sys.argv[1:]  # started from the desktop right-click menu
+    at = pointer() if want_note else None
     lock = single_instance()
+    if lock is None and want_note and ask_running_for_note(at):
+        return
     if lock is None:
         r = tk.Tk()
         r.withdraw()
@@ -2990,6 +3133,8 @@ def main():
     app = App()
     app.lock = lock
     app.poll_lock()
+    if want_note and not app.first_run:  # a first run has just made its note
+        app.new_note_from_desktop(at)
     app.root.mainloop()
 
 
