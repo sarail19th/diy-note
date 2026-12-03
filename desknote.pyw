@@ -2668,16 +2668,21 @@ class App:
         self.save()
 
     def delete_note(self, w):
-        if not messagebox.askyesno("Remove note?",
-                                   "Remove this note?\n\nIt moves to Trash for %d days. "
-                                   "You can restore it from Trash (⚙ settings or the note's toolbar)." % TRASH_DAYS,
-                                   parent=w.dialog_parent(), icon="warning", default="no"):
-            return
         w.sync()
         n = w.n
-        n["deleted"] = datetime.now().isoformat(timespec="seconds")
+        # no header, no text and no picture of the user's: nothing to lose, so no question and no Trash
+        empty = not (n.get("header", "").strip() or "".join(seg for seg, _ in n["text"]).strip()
+                     or n["bg"].get("image"))
+        if not empty and not messagebox.askyesno(
+                "Remove note?",
+                "Remove this note?\n\nIt moves to Trash for %d days. "
+                "You can restore it from Trash (⚙ settings or the note's toolbar)." % TRASH_DAYS,
+                parent=w.dialog_parent(), icon="warning", default="no"):
+            return
         self.store.data["notes"].remove(n)
-        self.store.data["trash"].append(n)
+        if not empty:
+            n["deleted"] = datetime.now().isoformat(timespec="seconds")
+            self.store.data["trash"].append(n)
         self.notes.remove(w)
         w.close()
         if not self.notes:
