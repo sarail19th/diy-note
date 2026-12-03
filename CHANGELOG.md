@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the font popup and Trash window could be shrunk until their buttons disappeared
+- Fixed: text added to a formatted note now keeps the formatting of the text before it
+- New notes start with the last font, size, Thai font and Thai size you chose
+- Changing Font or Size with nothing selected now also replaces fonts or sizes set on individual words
+
 ## 2026.12
 
 First version in this repository.

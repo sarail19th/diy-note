@@ -242,15 +242,18 @@ def font_picker(parent, current, on_pick):
     var = tk.StringVar()
     ttk.Label(top, text="Search:").pack(anchor="w", padx=8, pady=(8, 0))
     ttk.Entry(top, textvariable=var).pack(fill="x", padx=8, pady=2)
+    # buttons and preview are packed before the list, so shrinking the window only shrinks the list
+    bt = ttk.Frame(top)
+    bt.pack(side="bottom", anchor="e", padx=8, pady=8)
+    prev = tk.Label(top, text="Aa Bb 123   สวัสดีครับ   Hello ☺", height=2, font=(current or UI, 18))
+    prev.pack(side="bottom", padx=8, pady=4)
     fr = ttk.Frame(top)
     fr.pack(fill="both", expand=True, padx=8, pady=4)
     lb = tk.Listbox(fr, height=14, width=38, exportselection=False, activestyle="none")
     sb = ttk.Scrollbar(fr, command=lb.yview)
     lb.config(yscrollcommand=sb.set)
-    lb.pack(side="left", fill="both", expand=True)
     sb.pack(side="right", fill="y")
-    prev = tk.Label(top, text="Aa Bb 123   สวัสดีครับ   Hello ☺", height=2, font=(current or UI, 18))
-    prev.pack(padx=8, pady=4)
+    lb.pack(side="left", fill="both", expand=True)
 
     def refill(*_):
         q = var.get().lower()
@@ -281,11 +284,18 @@ def font_picker(parent, current, on_pick):
     var.trace_add("write", refill)
     lb.bind("<<ListboxSelect>>", show)
     lb.bind("<Double-Button-1>", ok)
-    bt = ttk.Frame(top)
-    bt.pack(anchor="e", padx=8, pady=8)
     ttk.Button(bt, text="Use this font", command=ok).pack(side="left", padx=2)
     ttk.Button(bt, text="Cancel", command=top.destroy).pack(side="left", padx=2)
     refill()
+    limit_shrink(top, lb)
+
+
+def limit_shrink(top, lb, rows=4):
+    """Smallest size of a list window: everything else in full, plus a few rows of the list."""
+    top.update_idletasks()
+    spare = lb.winfo_reqheight() * (int(lb.cget("height")) - rows) // int(lb.cget("height"))
+    others = [w.winfo_reqwidth() for w in top.pack_slaves() if lb not in (w, *w.winfo_children())]
+    top.minsize(max(others) + 16, top.winfo_reqheight() - spare)
 
 
 # ------------------------------------------------------------------ backgrounds
@@ -619,6 +629,7 @@ class NoteWindow:
                                 insertwidth=2, selectbackground="#4a90e2", selectforeground="#ffffff",
                                 inactiveselectbackground="#4a90e2", spacing1=2, spacing3=2,
                                 highlightthickness=0)
+        self.keep_fmt_on_insert()
         t.tag_configure("done", overstrike=True, foreground="#888888")
         t.tag_configure("autolink", underline=True)
         t.tag_bind("autolink", "<Enter>", lambda e: t.config(cursor="hand2"))
@@ -1168,23 +1179,91 @@ class NoteWindow:
     def has_sel(self):
         return bool(self.text.tag_ranges("sel"))
 
+    def keep_fmt_on_insert(self):
+        """Text inserted without tags of its own (typing, plain paste, Enter, emoji) takes the
+        formatting of the text before it. Tk by itself would fall back to the note's default font."""
+        t = self.text
+        orig = t._w + "_orig"
+        tags_for = t.register(self.insert_tags)
+        t.tk.call("rename", t._w, orig)
+        t.tk.eval(
+            "proc %s {args} {\n"
+            "  if {[llength $args] == 3 && [lindex $args 0] eq {insert}} {\n"
+            "    set tags [%s [lindex $args 1]]\n"
+            "    if {[llength $tags]} { lappend args $tags }\n"
+            "  }\n"
+            "  tailcall %s {*}$args\n"
+            "}" % (t._w, tags_for, orig))
+
+    def insert_tags(self, index):
+        t = self.text
+        i = t.index(index)
+        if t.compare(i, ">", "end-1c"):
+            i = t.index("end-1c")
+        fmt = None
+        j = i
+        while fmt is None and t.compare(j, ">", "1.0"):  # nearest character before
+            j = t.index(j + "-1c")
+            if t.get(j) not in ("", "\n"):  # skip line breaks and horizontal lines
+                fmt = self.fmt_at(j) or ""
+        j = i
+        while fmt is None and t.compare(j, "<", "end-1c"):  # start of note: nearest after
+            if t.get(j) not in ("", "\n"):
+                fmt = self.fmt_at(j) or ""
+            j = t.index(j + "+1c")
+        if not fmt:
+            return ()
+        links = ()
+        if t.compare(i, ">", "1.0"):  # typing inside a link keeps it one link
+            before = set(t.tag_names(i + "-1c"))
+            links = tuple(x for x in t.tag_names(i) if x.startswith("lnk:") and x in before)
+        return (fmt,) + links
+
+    def remember(self, **style):
+        """The latest font choices; new notes start with them."""
+        self.app.store.data.setdefault("style", {}).update(style)
+
+    def drop_fmt(self, key):
+        """Whole-note change: remove that setting from individual words so the new one shows."""
+        t = self.text
+        for old in [x for x in t.tag_names() if x.startswith("f:")]:
+            d = json.loads(old[2:])
+            if key not in d:
+                continue
+            del d[key]
+            r = t.tag_ranges(old)
+            if d and r:
+                name = self.fmt_name(d)
+                self.ensure_tag(name)
+                t.tag_add(name, *r)
+            t.tag_delete(old)
+
+    @staticmethod
+    def fmt_name(d):
+        return "f:" + json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
     def set_family(self, fam):
+        self.remember(font=fam)
         if self.has_sel():
             self.apply_fmt(family=fam)
             return
         self.n["font"] = fam
+        self.drop_fmt("family")
         self.apply_theme()
         self.status.config(text="Font set for the whole note")
 
     def set_size(self, v):
+        self.remember(size=int(v))
         if self.has_sel():
             self.apply_fmt(size=v)
             return
         self.n["size"] = int(v)
+        self.drop_fmt("size")
         self.apply_theme()
         self.status.config(text="Size set for the whole note")
 
     def set_thai_font(self, fam):
+        self.remember(thai_font=fam)
         self.n["thai_font"] = fam
         self.apply_thai()
         self.status.config(text="Thai font set")
@@ -1222,7 +1301,7 @@ class NoteWindow:
             if old:
                 t.tag_remove(old, a, b)
             if d:
-                name = "f:" + json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                name = self.fmt_name(d)
                 self.ensure_tag(name)
                 t.tag_add(name, a, b)
         self.apply_thai()
@@ -1760,6 +1839,7 @@ class NoteWindow:
         tf_lbl.pack(side="left")
 
         def setthaifont(fam):
+            self.remember(thai_font=fam)
             n["thai_font"] = fam
             tf_lbl.config(text=fam)
             self.apply_thai()
@@ -1782,6 +1862,7 @@ class NoteWindow:
                 n["thai_scale"] = max(0.5, min(2.5, int(ts.get()) / 100.0))
             except (tk.TclError, ValueError):
                 return
+            self.remember(thai_scale=n["thai_scale"])
             self.apply_thai()
         tsp.config(command=setthaisize)
         tsp.bind("<Return>", setthaisize)
@@ -1866,6 +1947,8 @@ class App:
             x, y = last["x"] + 30, last["y"] + 30
         n = new_note_data(x, y)
         n["font"] = UI
+        style = self.store.data.get("style", {})
+        n.update((k, style[k]) for k in ("font", "size", "thai_font", "thai_scale") if k in style)
         n["color"] = PALETTE[len(self.notes) % 6]
         self.store.data["notes"].append(n)
         w = NoteWindow(self, n)
@@ -2144,8 +2227,10 @@ class App:
         top.attributes("-topmost", True)
         top.protocol("WM_DELETE_WINDOW", lambda: (top.destroy(), setattr(self, "trash_win", None)))
         ttk.Label(top, text="Removed notes are kept for %d days." % TRASH_DAYS).pack(padx=10, pady=(8, 2), anchor="w")
+        f = ttk.Frame(top)
+        f.pack(side="bottom", padx=10, pady=8, anchor="e")  # before the list: never cut off
         lb = tk.Listbox(top, width=60, height=10, activestyle="none")
-        lb.pack(padx=10, pady=4)
+        lb.pack(fill="both", expand=True, padx=10, pady=4)
 
         def refresh():
             lb.delete(0, "end")
@@ -2185,12 +2270,11 @@ class App:
                 self.store.data["trash"].clear()
                 refresh()
                 self.save()
-        f = ttk.Frame(top)
-        f.pack(padx=10, pady=8, anchor="e")
         ttk.Button(f, text="Restore", command=restore).pack(side="left", padx=2)
         ttk.Button(f, text="Delete forever…", command=forever).pack(side="left", padx=2)
         ttk.Button(f, text="Empty Trash…", command=empty).pack(side="left", padx=2)
         refresh()
+        limit_shrink(top, lb)
 
 
 def single_instance():
