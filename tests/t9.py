@@ -12,14 +12,14 @@ def pump():
     for _ in range(4): r.update()
 a=app.notes[0]; a.win.geometry("+20+20"); a.title_var.set("Keep A")
 app.new_note(); b=app.notes[1]; b.title_var.set("Remove me"); app.new_note(); c=app.notes[2]; c.title_var.set("Keep C"); pump()
-b.open_settings(); pump(); b.settings.geometry("+500+20"); pump(); nb=[c for c in b.settings.winfo_children() if c.winfo_class()=="TNotebook"][0]; print("tabs",[nb.tab(i,"text").strip() for i in range(nb.index("end"))])
+b.open_settings(); pump(); b.settings.geometry("+500+20"); pump(); print("tabs",[t.cget("text") for t in b.settings.tab_buttons.values()])
 subprocess.run(["import","-window","root","/home/claude/out/preview6.png"])
 def find(wd,text):
     for ch in wd.winfo_children():
         if isinstance(ch,ttk.Button) and ch.cget("text")==text: return ch
         x=find(ch,text)
         if x: return x
-print("buttons present:", [t for t in ("✖ Remove this note","⧉ Duplicate note","♻ Trash","Backup & startup…","Quit DeskNote","Restart") if find(b.settings,t)])
-find(b.settings,"✖ Remove this note").invoke(); pump()
+print("buttons present:", [t for t in ("Remove this note","Duplicate note","Trash","Backup & startup","Quit DeskNote","Restart") if find(b.settings,t)])
+find(b.settings,"Remove this note").invoke(); pump()
 print("notes left:",[x.n["header"] for x in app.notes], "trash:",len(app.store.data["trash"]), "settings closed:", b.settings is None or not b.settings.winfo_exists() if b.settings else True)
 app.quit(); print("quit prompt:", app.quit_win.title())

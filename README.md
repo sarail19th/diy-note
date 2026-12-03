@@ -25,6 +25,7 @@ python -m pip install pillow
 - Per-word formatting, checkboxes, indent, horizontal line, emoji picker
 - Links and folder paths (Ctrl+click in view mode)
 - Themes and picture backgrounds
+- Default English and Thai fonts for new notes
 - Trash (30 days), backup, startup toggle, uninstall
 
 ## Data

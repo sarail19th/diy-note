@@ -477,7 +477,10 @@ def crop_dialog(parent, pil, on_done):
     top.attributes("-topmost", True)
     sc = min(720 / pil.width, 520 / pil.height, 1.0)
     dw, dh = int(pil.width * sc), int(pil.height * sc)
-    ttk.Label(top, text="Drag a box around the note itself. Leave out shadows and the background.").pack(padx=8, pady=6)
+    guide = ttk.Frame(top)
+    guide.pack(padx=8, pady=6)
+    ttk.Label(guide, image=pic(top, "guide_crop")).pack(side="left", padx=(0, 10))
+    ttk.Label(guide, text="Drag a box around the note itself.\nLeave out shadows and the background.").pack(side="left")
     cv = tk.Canvas(top, width=dw, height=dh, highlightthickness=0, cursor="crosshair")
     cv.pack(padx=8)
     photo = ImageTk.PhotoImage(pil.resize((dw, dh), Image.LANCZOS))
@@ -511,9 +514,284 @@ def crop_dialog(parent, pil, on_done):
     cv.bind("<B1-Motion>", drag)
     bt = ttk.Frame(top)
     bt.pack(anchor="e", padx=8, pady=8)
-    ttk.Button(bt, text="Use whole picture", command=reset).pack(side="left", padx=2)
+    ttk.Button(bt, text="Select whole picture", command=reset).pack(side="left", padx=2)
     ttk.Button(bt, text="Use this crop", command=ok).pack(side="left", padx=2)
     ttk.Button(bt, text="Cancel", command=top.destroy).pack(side="left", padx=2)
+
+
+# ------------------------------------------------------------------ dialog look: pictures and styles
+BLUE = "#1f5fae"
+FOOT = "#f3f4f6"
+
+
+def draw_icon(name, k):
+    """Small line drawings for buttons and hints (need Pillow). `k` is the screen scale (1 = 96 dpi)."""
+    name, _, tone = name.partition("@")
+    big = {"pic": (34, 28), "crop": (34, 28), "area": (34, 28), "thin": (42, 32), "thick": (42, 32),
+           "faded": (42, 32), "solid": (42, 32), "desktop": (90, 54), "ontop": (90, 54),
+           "guide_area": (130, 96), "guide_crop": (190, 70)}
+    w, h = big.get(name, (20, 20))
+    S = 4 * k
+    ink = (255, 255, 255, 255) if tone == "w" else (43, 76, 116, 255)
+    img = Image.new("RGBA", (int(w * S), int(h * S)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    def xy(v):
+        return [c * S for c in v]
+
+    def line(*v, c=ink, t=1.5):
+        d.line(xy(v), fill=c, width=max(1, int(t * S)), joint="curve")
+
+    def rect(*v, fill=None, c=ink, t=1.5):
+        d.rectangle(xy(v), fill=fill, outline=c, width=max(1, int(t * S)) if c else 0)
+
+    def oval(*v, fill=None, c=ink, t=1.5):
+        d.ellipse(xy(v), fill=fill, outline=c, width=max(1, int(t * S)) if c else 0)
+
+    def arc(*v, a=0, b=360):
+        d.arc(xy(v), a, b, fill=ink, width=max(1, int(1.5 * S)))
+
+    def dashes(x0, y0, x1, y1, c=ink, t=1.2, step=5):
+        for x in range(int(x0), int(x1), step):
+            for y in (y0, y1):
+                line(x, y, min(x + step * 0.6, x1), y, c=c, t=t)
+        for y in range(int(y0), int(y1), step):
+            for x in (x0, x1):
+                line(x, y, x, min(y + step * 0.6, y1), c=c, t=t)
+
+    gold, paper, edge = "#f6c64d", "#fffae4", "#777766"
+    if name == "look":
+        rect(3, 3, 17, 17)
+        line(3, 14, 7, 10, 11, 14, 13, 12, 17, 16)
+        oval(11, 5.5, 14, 8.5)
+    elif name == "text":
+        line(2, 16, 6.5, 4, 11, 16)
+        line(3.5, 12, 9.5, 12)
+        line(13, 16, 13, 11, 14, 9, 16.5, 9, 18, 11, 18, 16)
+        line(13, 13, 18, 13)
+    elif name == "gear":
+        oval(7, 7, 13, 13)
+        for v in ((10, 2, 10, 5), (10, 15, 10, 18), (2, 10, 5, 10), (15, 10, 18, 10),
+                  (4.3, 4.3, 6.5, 6.5), (13.5, 13.5, 15.7, 15.7), (15.7, 4.3, 13.5, 6.5), (6.5, 13.5, 4.3, 15.7)):
+            line(*v)
+    elif name == "pic":
+        rect(2, 3, 32, 25)
+        oval(8, 7, 14, 13)
+        line(2, 22, 11, 14, 18, 20, 23, 16, 32, 24)
+    elif name == "crop":
+        line(10, 1, 10, 21, 28, 21)
+        line(5, 7, 23, 7, 23, 27)
+    elif name == "area":
+        rect(2, 2, 32, 26, fill=gold, c=edge, t=1)
+        rect(8, 7, 26, 21, fill="white", c=None)
+        dashes(8, 7, 26, 21)
+        line(11, 12, 23, 12)
+        line(11, 16, 20, 16)
+    elif name in ("thin", "thick", "solid", "faded"):
+        inset = {"thin": (3, 3), "thick": (11, 10)}.get(name, (6, 6))
+        rect(1, 1, 41, 31, fill=gold, c=edge, t=1)
+        rect(inset[0], inset[1], 42 - inset[0], 32 - inset[1], fill=paper, c=None)
+        if name == "faded":
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * 0.3)))
+    elif name == "remove":
+        line(4, 6, 16, 6)
+        line(8, 6, 8, 3.5, 12, 3.5, 12, 6)
+        line(6, 6, 7, 17, 13, 17, 14, 6)
+    elif name == "dup":
+        rect(3, 3, 13, 14)
+        line(13, 6, 17, 6, 17, 17, 7, 17, 7, 14)
+    elif name == "trash":
+        line(3, 7, 17, 7, 15, 17, 5, 17, 3, 7)
+        line(7, 7, 7, 4, 13, 4, 13, 7)
+        line(8, 10, 8, 14)
+        line(12, 10, 12, 14)
+    elif name == "disk":
+        line(3, 3, 14, 3, 17, 6, 17, 17, 3, 17, 3, 3)
+        line(6, 3, 6, 8, 13, 8, 13, 3)
+        line(6, 17, 6, 12, 14, 12, 14, 17)
+    elif name == "quit":
+        arc(3, 4, 17, 18, a=-55, b=235)
+        line(10, 2, 10, 10)
+    elif name == "restart":
+        arc(4, 4, 16, 16, a=0, b=315)
+        line(14.5, 2, 14.5, 7, 9.5, 7)
+    elif name in ("desktop", "ontop"):
+        rect(0, 0, 90, 54, fill="#cfe0f3", c=None)
+
+        def note():
+            rect(10, 8, 44, 42, fill="#fff3a0", c="#888877", t=1)
+
+        def window():
+            rect(28, 16, 80, 48, fill="white", c="#445566", t=1)
+            rect(28, 16, 80, 23, fill="#445566", c=None)
+        for draw in ((note, window) if name == "desktop" else (window, note)):
+            draw()
+    elif name == "guide_area":
+        rect(1, 1, 129, 95, fill=gold, c=edge, t=1)
+        rect(26, 22, 104, 74, fill=paper, c=None)
+        dashes(26, 22, 104, 74, c="#c0392b", t=2, step=8)
+        for y in (42, 50):
+            line(40, y, 90 if y == 42 else 76, y, c="#999999")
+        for v, head in (((3, 48, 23, 48), (19, 44, 23, 48, 19, 52)), ((127, 48, 107, 48), (111, 44, 107, 48, 111, 52)),
+                        ((65, 3, 65, 19), (61, 15, 65, 19, 69, 15)), ((65, 93, 65, 77), (61, 81, 65, 77, 69, 81))):
+            line(*v, c=BLUE, t=2)
+            line(*head, c=BLUE, t=2)
+    elif name == "guide_crop":
+        rect(1, 5, 77, 65, fill="#9aa5b1", c=None)
+        rect(18, 14, 60, 56, fill=gold, c=None)
+        rect(26, 22, 52, 48, fill=paper, c=None)
+        rect(15, 11, 63, 59, c="#ff3366", t=2)
+        line(88, 35, 110, 35, c="#333333", t=2)
+        line(103, 29, 110, 35, 103, 41, c="#333333", t=2)
+        rect(122, 5, 182, 65, fill=gold, c=None)
+        rect(133, 16, 171, 54, fill=paper, c=None)
+    gap = 5 if h <= 28 and name not in ("thin", "thick", "faded", "solid") else 0
+    out = img.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+    if gap:  # space between the icon and the button text
+        wide = Image.new("RGBA", (out.width + int(gap * k), out.height), (0, 0, 0, 0))
+        wide.paste(out, (0, 0))
+        out = wide
+    return out
+
+
+def scale_of(wd):
+    return max(1.0, wd.winfo_fpixels("1i") / 96.0)
+
+
+def pic(wd, name):
+    """Cached picture for a button or label; "" (no picture) without Pillow."""
+    if not HAVE_PIL:
+        return ""
+    cache = wd._root().__dict__.setdefault("_pics", {})
+    if name not in cache:
+        cache[name] = ImageTk.PhotoImage(draw_icon(name, scale_of(wd)), master=wd._root())
+    return cache[name]
+
+
+def swatch(img, color, w, h):
+    img.put("#666666", to=(0, 0, w, h))
+    img.put(color, to=(1, 1, w - 1, h - 1))
+
+
+def dialog_styles(wd):
+    """White dialogs with dark headings, so the parts stand out."""
+    st = ttk.Style(wd)
+    for name in ("W.TFrame", "W.TLabel", "W.TCheckbutton", "W.TLabelframe", "W.Horizontal.TScale", "W.TSeparator"):
+        st.configure(name, background="white")
+    st.configure("W.TLabelframe.Label", background="white", foreground="#5f6368")
+    st.configure("Head.W.TLabel", font=(UI, 10, "bold"))
+    st.configure("Soft.W.TLabel", foreground="#5f6368")
+    st.configure("Value.W.TLabel", foreground=BLUE, font=(UI, 10, "bold"))
+    st.configure("Foot.TFrame", background=FOOT)
+    st.configure("Saved.TLabel", background=FOOT, foreground="#1d7a3c")
+    st.configure("Link.TLabel", background=FOOT, foreground="#666666", font=(UI, 8, "underline"))
+
+
+def section(parent, text, row, soft=""):
+    """Bold heading with a line under it."""
+    f = ttk.Frame(parent, style="W.TFrame")
+    f.grid(row=row, column=0, sticky="ew", padx=10, pady=(7, 2))
+    top = ttk.Frame(f, style="W.TFrame")
+    top.pack(fill="x")
+    ttk.Label(top, text=text, style="Head.W.TLabel").pack(side="left")
+    if soft:
+        ttk.Label(top, text="  " + soft, style="Soft.W.TLabel").pack(side="left")
+    ttk.Separator(f, style="W.TSeparator").pack(fill="x")
+
+
+def footer(d, done, saved=True):
+    """Bottom strip of a settings window. Changes apply at once, so the button only closes."""
+    f = ttk.Frame(d, style="Foot.TFrame", padding=(10, 7))
+    if saved:
+        ttk.Label(f, text="\u2713 Changes are saved automatically", style="Saved.TLabel").pack(side="left")
+    ttk.Button(f, text="Done", command=done, default="active").pack(side="right")
+    return f
+
+
+def keep_on_screen(d, x, y):
+    """Place a dialog near (x, y) without letting its bottom or right edge leave the main screen."""
+    d.update_idletasks()
+    sw, sh = d.winfo_screenwidth(), d.winfo_screenheight()
+    if 0 <= x < sw:
+        x = max(0, min(x, sw - d.winfo_reqwidth() - int(20 * scale_of(d))))  # room for the window frame
+        y = max(0, min(y, sh - d.winfo_reqheight() - int(90 * scale_of(d))))
+    d.geometry("+%d+%d" % (x, y))
+
+
+def resolve_thai(name, fallback):
+    """The font that draws Thai: the chosen one if installed, else a Windows Thai font."""
+    have = set(installed_fonts())
+    for f in (name, "Leelawadee UI", "Tahoma"):
+        if f and f in have:
+            return f
+    return fallback
+
+
+def font_rows(d, parent, get, put):
+    """English and Thai font choosers. `get()` returns the current four values, `put(**changes)` applies them.
+    Returns (frame, refresh, flush); flush applies a size that was typed but not yet entered."""
+    f = ttk.Frame(parent, style="W.TFrame")
+    fams = installed_fonts()
+    fam_vars = {"font": tk.StringVar(), "thai_font": tk.StringVar()}
+    num_vars = {"size": tk.StringVar(), "thai_scale": tk.StringVar()}
+    state = {"quiet": False, "job": None, "dirty": set()}
+    root = parent._root()
+
+    def flush(*_):
+        if state["job"]:
+            root.after_cancel(state["job"])
+            state["job"] = None
+        dirty, state["dirty"] = state["dirty"], set()
+        now, changes = get(), {}
+        for key in dirty:
+            try:
+                v = int(num_vars[key].get())
+            except ValueError:
+                continue
+            if key == "size" and 6 <= v <= 96 and v != int(now["size"]):
+                changes["size"] = v
+            elif key == "thai_scale" and 50 <= v <= 250 and v != int(round(float(now["thai_scale"]) * 100)):
+                changes["thai_scale"] = v / 100.0
+        if changes:  # all at once: applying one redraws the fields
+            put(**changes)
+
+    def typed(key):
+        if state["quiet"]:
+            return
+        state["dirty"].add(key)
+        if state["job"]:
+            root.after_cancel(state["job"])
+        state["job"] = root.after(700, lambda: d.winfo_exists() and flush())
+
+    def refresh():
+        v = get()
+        state["quiet"] = True
+        for key, var in fam_vars.items():
+            var.set(v[key])
+        if "size" not in state["dirty"]:
+            num_vars["size"].set(str(int(v["size"])))
+        if "thai_scale" not in state["dirty"]:
+            num_vars["thai_scale"].set(str(int(round(float(v["thai_scale"]) * 100))))
+        state["quiet"] = False
+
+    def chooser(r, label, fkey, nkey, nlabel, lo, hi, step):
+        ttk.Label(f, text=label, style="W.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+        cb = ttk.Combobox(f, textvariable=fam_vars[fkey], values=fams, state="readonly", width=18)
+        cb.grid(row=r, column=1, pady=2)
+        cb.bind("<<ComboboxSelected>>", lambda e: (cb.selection_clear(), put(**{fkey: fam_vars[fkey].get()})))
+        cb.bind("<MouseWheel>", lambda e: "break")  # scrolling past must not change the font
+        ttk.Button(f, text="More fonts", command=lambda: font_picker(
+            d, get()[fkey], lambda fam: put(**{fkey: fam}))).grid(row=r, column=2, padx=5, pady=2)
+        ttk.Label(f, text=nlabel, style="W.TLabel").grid(row=r, column=3, sticky="e", padx=(2, 4))
+        sp = ttk.Spinbox(f, textvariable=num_vars[nkey], from_=lo, to=hi, increment=step, width=5, command=flush)
+        sp.grid(row=r, column=4, sticky="w", pady=2)
+        sp.bind("<Return>", flush)
+        sp.bind("<FocusOut>", flush)
+        num_vars[nkey].trace_add("write", lambda *a: typed(nkey))
+    chooser(0, "English", "font", "size", "Size", 8, 96, 1)
+    chooser(1, "Thai", "thai_font", "thai_scale", "Size %", 70, 200, 5)
+    refresh()
+    return f, refresh, flush
 
 
 # ------------------------------------------------------------------ a note
@@ -706,8 +984,8 @@ class NoteWindow:
         for f in cute_installed() or FONTS:
             m.add_command(label=f, command=lambda f=f: self.set_family(f))
         m.add_separator()
-        m.add_command(label="All fonts…", command=lambda: font_picker(self.win, "", self.set_family))
-        m.add_command(label="Thai font…", command=lambda: font_picker(self.win, self.thai_family(), self.set_thai_font))
+        m.add_command(label="All fonts", command=lambda: font_picker(self.win, "", self.set_family))
+        m.add_command(label="Thai font", command=lambda: font_picker(self.win, self.thai_family(), self.set_thai_font))
         mb.config(menu=m)
         btn(r, "Link", self.make_link, "Make the selected words a link to a web address or folder")
         btn(r, "Clear", self.clear_fmt, "Remove styling from the selected words")
@@ -770,7 +1048,7 @@ class NoteWindow:
     # ---- fit frame (drag the writing area on the picture)
     def start_fit(self):
         if not self.art_on():
-            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Themes and pictures).", parent=self.dialog_parent())
+            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Look > Themes).", parent=self.dialog_parent())
             return
         self.fitting = True
         self.place_text()
@@ -876,6 +1154,7 @@ class NoteWindow:
         self.apply_theme()
         self.pack_body()
         self.touch()
+        self.settings_changed()
 
     def use_color(self, c):
         self.n["bg"]["mode"] = "color"
@@ -914,7 +1193,7 @@ class NoteWindow:
     def recrop(self, parent):
         o = self.n["bg"].get("orig")
         if not (HAVE_PIL and o and os.path.exists(o)):
-            messagebox.showinfo("DeskNote", "Choose a picture first (My image…).", parent=parent)
+            messagebox.showinfo("DeskNote", "Choose a picture first (Use my picture).", parent=parent)
             return
         uid = os.path.basename(o).split("_")[0]
         self.crop_image(parent, Image.open(o).convert("RGB"), o, uid)
@@ -940,27 +1219,48 @@ class NoteWindow:
             messagebox.showinfo("DeskNote", "Pick a theme or a picture first.", parent=parent)
             return
         top = tk.Toplevel(parent)
-        top.title("Writing area")
+        top.title("Set the writing area")
         top.attributes("-topmost", True)
-        ttk.Label(top, text="Move the sliders until the text box fits the blank paper.").grid(
-            row=0, column=0, columnspan=2, padx=10, pady=6)
-        vars_ = []
+        top.resizable(False, False)
+        top.configure(bg="white")
+        dialog_styles(top)
+        k = scale_of(top)
+        body = ttk.Frame(top, style="W.TFrame", padding=(10, 8))
+        body.pack(fill="both")
+        guide = ttk.Frame(body, style="W.TFrame")
+        guide.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        ttk.Label(guide, image=pic(top, "guide_area"), style="W.TLabel").pack(side="left", padx=(0, 10))
+        words = ttk.Frame(guide, style="W.TFrame")
+        words.pack(side="left")
+        ttk.Label(words, text="Move the sliders until the dashed text box\nfits the blank paper.",
+                  style="W.TLabel").pack(anchor="w")
+        ttk.Label(words, text="Each slider pushes one edge inwards.", style="Soft.W.TLabel").pack(anchor="w")
         for i, name in enumerate(("Left margin", "Top margin", "Right margin", "Bottom margin")):
-            ttk.Label(top, text=name).grid(row=i + 1, column=0, padx=10, sticky="w")
+            ttk.Label(body, text=name, style="W.TLabel").grid(row=i + 1, column=0, sticky="w")
             v = tk.DoubleVar(value=bg["inset"][i])
-            vars_.append(v)
+            pct = ttk.Label(body, text="%d%%" % round(bg["inset"][i] * 100), style="Value.W.TLabel", width=4,
+                            anchor="e")
+            pct.grid(row=i + 1, column=2, sticky="e")
 
-            def upd(_=None, i=i, v=v):
+            def upd(_=None, i=i, v=v, pct=pct):
                 bg["inset"][i] = round(min(0.45, max(0.0, v.get())), 3)
+                pct.config(text="%d%%" % round(bg["inset"][i] * 100))
                 self.place_text()
                 self.touch()
-            ttk.Scale(top, from_=0.0, to=0.45, variable=v, command=upd, length=240).grid(row=i + 1, column=1, padx=10, pady=3)
+            ttk.Scale(body, from_=0.0, to=0.45, variable=v, command=upd, length=int(220 * k),
+                      style="W.Horizontal.TScale").grid(row=i + 1, column=1, padx=8, pady=3)
+        chip = tk.PhotoImage(master=top, width=int(18 * k), height=int(14 * k))
+        top._chip = chip
+
+        def show_chip():
+            swatch(chip, bg.get("paper") or self.n["color"], int(18 * k), int(14 * k))
 
         def paper():
             c = colorchooser.askcolor(parent=top, title="Paper color (text box)")
             if c and c[1]:
                 bg["paper"] = c[1]
                 self.apply_theme()
+                show_chip()
 
         def auto():
             if bg["mode"] == "image" and self.pil_image() is not None:
@@ -968,11 +1268,13 @@ class NoteWindow:
             elif bg["mode"] == "theme":
                 bg["paper"] = THEMES[bg["theme"]]["paper"]
             self.apply_theme()
-        bt = ttk.Frame(top)
-        bt.grid(row=5, column=0, columnspan=2, pady=8)
-        ttk.Button(bt, text="Paper color…", command=paper).pack(side="left", padx=3)
-        ttk.Button(bt, text="Auto paper color", command=auto).pack(side="left", padx=3)
-        ttk.Button(bt, text="Done", command=top.destroy).pack(side="left", padx=3)
+            show_chip()
+        bt = ttk.Frame(body, style="W.TFrame")
+        bt.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Button(bt, text=" Paper color", image=chip, compound="left", command=paper).pack(side="left")
+        ttk.Button(bt, text="Auto paper color", command=auto).pack(side="left", padx=6)
+        show_chip()
+        footer(top, top.destroy).pack(fill="x")
 
     def layout_bar(self):
         n = self.n
@@ -1060,14 +1362,7 @@ class NoteWindow:
         self.apply_thai()
 
     def thai_family(self):
-        n = self.n
-        have = set(installed_fonts())
-        if n.get("thai_font") and n["thai_font"] in have:
-            return n["thai_font"]
-        for f in ("Leelawadee UI", "Tahoma"):
-            if f in have:
-                return f
-        return n["font"]
+        return resolve_thai(self.n.get("thai_font"), self.n["font"])
 
     def apply_thai(self):
         """Draw Thai letters in a Thai-capable font, scaled so they match the English size."""
@@ -1225,10 +1520,6 @@ class NoteWindow:
             links = tuple(x for x in t.tag_names(i) if x.startswith("lnk:") and x in before)
         return (fmt,) + links
 
-    def remember(self, **style):
-        """The latest font choices; new notes start with them."""
-        self.app.store.data.setdefault("style", {}).update(style)
-
     def drop_fmt(self, key):
         """Whole-note change: remove that setting from individual words so the new one shows."""
         t = self.text
@@ -1249,7 +1540,6 @@ class NoteWindow:
         return "f:" + json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
     def set_family(self, fam):
-        self.remember(font=fam)
         if self.has_sel():
             self.apply_fmt(family=fam)
             return
@@ -1257,9 +1547,9 @@ class NoteWindow:
         self.drop_fmt("family")
         self.apply_theme()
         self.status.config(text="Font set for the whole note")
+        self.settings_changed()
 
     def set_size(self, v):
-        self.remember(size=int(v))
         if self.has_sel():
             self.apply_fmt(size=v)
             return
@@ -1267,12 +1557,44 @@ class NoteWindow:
         self.drop_fmt("size")
         self.apply_theme()
         self.status.config(text="Size set for the whole note")
+        self.settings_changed()
 
     def set_thai_font(self, fam):
-        self.remember(thai_font=fam)
         self.n["thai_font"] = fam
         self.apply_thai()
         self.status.config(text="Thai font set")
+        self.settings_changed()
+
+    def note_fonts(self):
+        n = self.n
+        return dict(font=n["font"], size=n["size"], thai_font=self.thai_family(),
+                    thai_scale=n.get("thai_scale", 1.2))
+
+    def put_note_fonts(self, font=None, size=None, thai_font=None, thai_scale=None):
+        """Fonts chosen in Note settings: always for the whole note, whatever is selected."""
+        n = self.n
+        if font:
+            n["font"] = font
+            self.drop_fmt("family")
+        if size:
+            n["size"] = int(size)
+            self.drop_fmt("size")
+        if thai_font:
+            n["thai_font"] = thai_font
+        if thai_scale:
+            n["thai_scale"] = thai_scale
+        if font or size:
+            self.apply_theme()
+        else:
+            self.apply_thai()
+        self.status.config(text="Font set for the whole note")
+        self.settings_changed()
+
+    def settings_changed(self):
+        """Keep an open Note settings window showing the current values."""
+        s = self.settings
+        if s and s.winfo_exists() and hasattr(s, "_refresh"):
+            s._refresh()
 
     def sel_runs(self):
         t = self.text
@@ -1743,77 +2065,159 @@ class NoteWindow:
                 return
             except tk.TclError:
                 self.settings = None
-        n = self.n
         d = self.settings = tk.Toplevel(self.app.root)
         d.title("Note settings")
         d.attributes("-topmost", True)
         d.resizable(False, False)
+        d.configure(bg="white")
         d.protocol("WM_DELETE_WINDOW", self._close_settings)
-        pad = dict(padx=10, pady=3, sticky="w")
-        nb = ttk.Notebook(d)
-        nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
-        tabs = {k: ttk.Frame(nb) for k in ("look", "text", "note")}
-        nb.add(tabs["look"], text="  Look  ")
-        nb.add(tabs["text"], text="  Text & Thai  ")
-        nb.add(tabs["note"], text="  This note & app  ")
-        P = tabs["look"]
-        r = 0
+        dialog_styles(d)
+        d._refreshers, d._flushers = [], []
+
+        def refresh():
+            for fn in d._refreshers:
+                fn()
+        d._refresh = refresh
+
+        # own tab bar: the standard Windows tabs are pale grey and cannot be coloured
+        head = tk.Frame(d, bg="#e4e7ec")
+        head.pack(fill="x")
+        tk.Frame(d, bg=BLUE, height=3).pack(fill="x")
+        body = ttk.Frame(d, style="W.TFrame")
+        body.pack(fill="both", expand=True)
+        d.tabs, d.tab_buttons, current = {}, {}, ["look"]
+        names = (("look", "Look", "look"), ("text", "Text & Thai", "text"), ("note", "This note & app", "gear"))
+
+        def paint(key, hover=False):
+            on = key == current[0]
+            icon = d._icons[key] + ("@w" if on else "")
+            d.tab_buttons[key].config(bg=BLUE if on else ("#e8f1fc" if hover else "#f7f8fa"),
+                                      fg="white" if on else "#222222", image=pic(d, icon),
+                                      highlightbackground=BLUE if on else "#aab0ba")
+
+        def select(key):
+            for fn in d._flushers:
+                fn()
+            current[0] = key
+            for k_, frame in d.tabs.items():
+                if k_ == key:
+                    frame.grid()
+                else:
+                    frame.grid_remove()
+                paint(k_)
+            refresh()
+        d.select_tab = select
+        d._icons = {key: icon for key, _, icon in names}
+        for i, (key, label, icon) in enumerate(names):
+            head.columnconfigure(i, weight=1, uniform="tab")
+            b = tk.Label(head, text=label, compound="left", cursor="hand2", padx=8, pady=7, takefocus=True,
+                         font=(UI, 10, "bold"), highlightthickness=1, highlightcolor="#ffb000")
+            b.grid(row=0, column=i, sticky="ew", padx=(8 if i == 0 else 2, 8 if i == 2 else 2), pady=(7, 0))
+            for ev in ("<Button-1>", "<Return>", "<space>"):
+                b.bind(ev, lambda e, key=key: select(key))
+            b.bind("<Enter>", lambda e, key=key: paint(key, True))
+            b.bind("<Leave>", lambda e, key=key: paint(key))
+            d.tab_buttons[key] = b
+            d.tabs[key] = ttk.Frame(body, style="W.TFrame", padding=(0, 2, 0, 8))
+            d.tabs[key].grid(row=0, column=0, sticky="nsew")
+            d.tabs[key].columnconfigure(0, weight=1)  # heading lines reach the right edge
+
+        self._look_tab(d, d.tabs["look"])
+        self._text_tab(d, d.tabs["text"])
+        self._note_tab(d, d.tabs["note"])
+        footer(d, self._close_settings).pack(fill="x")
+
+        d.update_idletasks()  # every tab gets the size of the largest one
+        body.columnconfigure(0, minsize=max(f.winfo_reqwidth() for f in d.tabs.values()))
+        body.rowconfigure(0, minsize=max(f.winfo_reqheight() for f in d.tabs.values()))
+        body.columnconfigure(0, weight=1)
+        select("look")
+        keep_on_screen(d, self.win.winfo_x() + 30, self.win.winfo_y() + 30)
+
+    def _look_tab(self, d, P):
+        n = self.n
+        k = scale_of(d)
+        pad = dict(column=0, padx=10, pady=2, sticky="w")
         v_hdr = tk.BooleanVar(value=n["show_header"])
         v_dt = tk.BooleanVar(value=n["show_date"])
 
         def flags():
             n["show_header"], n["show_date"] = v_hdr.get(), v_dt.get()
             self.layout_bar()
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        ttk.Checkbutton(f, text="Show header", variable=v_hdr, command=flags).pack(side="left")
-        ttk.Checkbutton(f, text="Show date added", variable=v_dt, command=flags).pack(side="left", padx=10)
-        r += 1
-        ttk.Label(P, text="Background color").grid(row=r, column=0, **pad)
-        r += 1
-        sw = tk.Frame(P)
-        sw.grid(row=r, column=0, **pad)
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=0, **pad)
+        ttk.Checkbutton(f, text="Show header", variable=v_hdr, command=flags, style="W.TCheckbutton").pack(side="left")
+        ttk.Checkbutton(f, text="Show date added", variable=v_dt, command=flags,
+                        style="W.TCheckbutton").pack(side="left", padx=10)
 
-        def setcolor(c):
-            self.use_color(c)
+        section(P, "Background color", 1)
+        sw = tk.Frame(P, bg="white")
+        sw.grid(row=2, **pad)
         for c in PALETTE:
             b = tk.Label(sw, bg=c, width=3, height=1, relief="solid", bd=1, cursor="hand2")
             b.pack(side="left", padx=2)
-            b.bind("<Button-1>", lambda e, c=c: setcolor(c))
-        ttk.Button(sw, text="Custom…", command=lambda: (lambda x: x[1] and setcolor(x[1]))(
+            b.bind("<Button-1>", lambda e, c=c: self.use_color(c))
+        ttk.Button(sw, text="Custom color", command=lambda: (lambda x: x[1] and self.use_color(x[1]))(
             colorchooser.askcolor(parent=d, color=n["color"]))).pack(side="left", padx=6)
-        r += 1
-        ttk.Label(P, text="Themes and pictures").grid(row=r, column=0, **pad)
-        r += 1
-        th = tk.Frame(P)
-        th.grid(row=r, column=0, **pad)
+
+        section(P, "Themes", 3)
+        th = tk.Frame(P, bg="white")
+        th.grid(row=4, **pad)
         d._refs = []
         if HAVE_PIL:
             for key, tv in THEMES.items():
-                ph = ImageTk.PhotoImage(render_theme(key, 84, 66, 0.7))
+                ph = ImageTk.PhotoImage(render_theme(key, int(70 * k), int(52 * k), 0.7))
                 d._refs.append(ph)
                 lb = tk.Label(th, image=ph, cursor="hand2", bd=1, relief="solid")
                 lb.pack(side="left", padx=3)
-                lb.bind("<Button-1>", lambda e, k=key: self.use_theme(k))
+                lb.bind("<Button-1>", lambda e, key=key: self.use_theme(key))
                 Tip(lb, tv["label"])
         else:
-            ttk.Label(th, text="Themes and pictures need Pillow.\nOpen Command Prompt and run:  pip install pillow").pack()
-        r += 1
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        ttk.Button(f, text="My picture…", command=lambda: self.choose_image(d)).pack(side="left")
-        ttk.Button(f, text="Crop…", command=lambda: self.recrop(d)).pack(side="left", padx=3)
-        ttk.Button(f, text="Writing area…", command=lambda: self.writing_area_dialog(d)).pack(side="left")
+            tk.Label(th, bg="white", text="Themes and pictures need Pillow.\nOpen Command Prompt and run:  "
+                                          "pip install pillow").pack()
+
+        box = ttk.LabelFrame(P, text="My picture", style="W.TLabelframe", padding=(8, 2, 8, 6))
+        box.grid(row=5, column=0, padx=10, pady=(6, 2), sticky="ew")
+        b = ttk.Button(box, text="Use my picture", image=pic(d, "pic"), compound="left",
+                       command=lambda: self.choose_image(d))
+        b.pack(side="left")
+        Tip(b, "Use a picture from this PC as the note background")
+        b = ttk.Button(box, text="Crop", image=pic(d, "crop"), compound="left", command=lambda: self.recrop(d))
+        b.pack(side="left", padx=6)
+        Tip(b, "Choose which part of your picture to show")
         keep = tk.BooleanVar(value=n["bg"]["keep"])
 
         def setkeep():
             n["bg"]["keep"] = keep.get()
             self.render_bg_soon()
-        ttk.Checkbutton(f, text="Keep proportions", variable=keep, command=setkeep).pack(side="left", padx=6)
-        r += 1
-        ttk.Label(P, text="Frame width (themes): thinner  <->  thicker").grid(row=r, column=0, **pad)
-        r += 1
-        fw = tk.DoubleVar(value=n["bg"].get("frame", 1.0))
+        c = ttk.Checkbutton(box, text="Keep proportions", variable=keep, command=setkeep, style="W.TCheckbutton")
+        c.pack(side="left", padx=4)
+        Tip(c, "On: the picture is not stretched")
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=6, **pad)
+        ttk.Button(f, text="Set the writing area", image=pic(d, "area"), compound="left",
+                   command=lambda: self.writing_area_dialog(d)).pack(side="left")
+        ttk.Label(f, text="where the text goes", style="Soft.W.TLabel").pack(side="left", padx=8)
+
+        def slider(row, lo, hi, value, left, right, command):
+            """Slider with a sample picture at each end and the percentage under it."""
+            f = ttk.Frame(P, style="W.TFrame")
+            f.grid(row=row, column=0, padx=10, sticky="ew")
+            f.columnconfigure(1, weight=1)
+            for col, (name, text) in ((0, left), (2, right)):
+                f.columnconfigure(col, minsize=int(80 * k))
+                ttk.Label(f, text=text, image=pic(d, name), compound="top",
+                          style="Soft.W.TLabel").grid(row=0, column=col, rowspan=2)
+            var = tk.DoubleVar(value=value)
+            sc = ttk.Scale(f, from_=lo, to=hi, variable=var, command=command, length=int(220 * k),
+                           style="W.Horizontal.TScale")
+            sc.grid(row=0, column=1, sticky="ew", padx=6)
+            sc.var = var  # keep the variable linked for as long as the slider exists
+            pct = ttk.Label(f, text="%d%%" % round(value * 100), style="Value.W.TLabel")
+            pct.grid(row=1, column=1)
+            return sc, var, pct
+
+        section(P, "Frame width", 7, "(themes only)")
 
         def setframe(v):
             bg = n["bg"]
@@ -1823,121 +2227,160 @@ class NoteWindow:
             base = THEMES[bg["theme"]]["inset"]
             bg["inset"] = [round(max(0.0, bg["inset"][i] + (f_new - f_old) * (base[i] - 0.03)), 3) for i in range(4)]
             bg["frame"] = f_new
+            fpct.config(text="%d%%" % round(f_new * 100))
             self.place_text()
             self.render_bg_soon()
             self.touch()
-        ttk.Scale(P, from_=0.3, to=1.5, variable=fw, command=setframe, length=330).grid(row=r, column=0, **pad)
-        r += 1
-        ttk.Label(P, text="Opacity").grid(row=r, column=0, **pad)
-        r += 1
-        al = tk.DoubleVar(value=n["alpha"])
+        fscale, fvar, fpct = slider(8, 0.3, 1.5, n["bg"].get("frame", 1.0), ("thin", "Thinner"),
+                                    ("thick", "Thicker"), setframe)
+
+        def frame_state():
+            on = n["bg"]["mode"] == "theme"
+            fscale.state(["!disabled" if on else "disabled"])
+            if on:
+                fvar.set(n["bg"].get("frame", 1.0))
+                fpct.config(text="%d%%" % round(n["bg"].get("frame", 1.0) * 100), style="Value.W.TLabel")
+            else:
+                fpct.config(text="Pick a theme first", style="Soft.W.TLabel")
+        d._refreshers.append(frame_state)
+        d.frame_scale, d.frame_pct = fscale, fpct
+
+        section(P, "Opacity", 9)
 
         def setalpha(v):
             n["alpha"] = round(float(v), 2)
+            opct.config(text="%d%%" % round(n["alpha"] * 100))
             self.apply_alpha()
-        ttk.Scale(P, from_=0.3, to=1.0, variable=al, command=setalpha, length=330).grid(row=r, column=0, **pad)
-        r += 1
-        P = tabs["text"]
-        r = 0
-        ttk.Label(P, text="Thai text (Thai letters look smaller in some fonts, so they are enlarged)").grid(row=r, column=0, **pad)
-        r += 1
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        tf_lbl = ttk.Label(f, text=self.thai_family(), width=16)
-        tf_lbl.pack(side="left")
+        oscale, _, opct = slider(10, 0.3, 1.0, n["alpha"], ("faded", "See-through"), ("solid", "Solid"), setalpha)
+        d.alpha_scale, d.alpha_pct = oscale, opct
 
-        def setthaifont(fam):
-            self.remember(thai_font=fam)
-            n["thai_font"] = fam
-            tf_lbl.config(text=fam)
-            self.apply_thai()
-            refresh_hint()
-        hint = ttk.Label(P, text="", wraplength=380, foreground="#666666")
+    def _text_tab(self, d, P):
+        n, app = self.n, self.app
+        section(P, "This note", 0)
+        f, refresh, flush = font_rows(d, P, self.note_fonts, self.put_note_fonts)
+        f.grid(row=1, column=0, padx=10, pady=2, sticky="w")
+        d._refreshers.append(refresh)
+        d._flushers.append(flush)
+        hint = ttk.Label(P, text="", style="Soft.W.TLabel", justify="left")
+        hint.grid(row=2, column=0, padx=10, pady=(2, 0), sticky="w")
 
         def refresh_hint():
             if n["font"] in THAI_NATIVE:
-                hint.config(text="This note font has Thai letters, so Thai uses the same font.")
+                hint.config(text="This English font has Thai letters, so Thai uses the same font.")
             else:
-                hint.config(text="The note font (%s) has no Thai letters, so Thai uses: %s.\nPick a font that has both English and Thai (for example Mali or Itim) to make them match." % (n["font"], self.thai_family()))
-        ttk.Button(f, text="Thai font…", command=lambda: font_picker(d, self.thai_family(), setthaifont)).pack(side="left")
-        ttk.Label(f, text="  Size %").pack(side="left")
-        ts = tk.IntVar(value=int(round(float(n.get("thai_scale", 1.2)) * 100)))
-        tsp = ttk.Spinbox(f, from_=70, to=200, increment=5, textvariable=ts, width=5)
-        tsp.pack(side="left")
+                hint.config(text="%s has no Thai letters, so Thai uses the Thai font.\n"
+                                 "Size %% makes Thai match the English size." % n["font"])
+        d._refreshers.append(refresh_hint)
 
-        def setthaisize(*_):
-            try:
-                n["thai_scale"] = max(0.5, min(2.5, int(ts.get()) / 100.0))
-            except (tk.TclError, ValueError):
-                return
-            self.remember(thai_scale=n["thai_scale"])
-            self.apply_thai()
-        tsp.config(command=setthaisize)
-        tsp.bind("<Return>", setthaisize)
-        r += 1
-        hint.grid(row=r, column=0, **pad)
-        refresh_hint()
-        d._refresh_hint = refresh_hint
-        r += 1
-        P = tabs["note"]
-        r = 0
-        ttk.Label(P, text="Position", font=(UI, 10, "bold")).grid(row=r, column=0, **pad)
-        r += 1
-        top = tk.BooleanVar(value=n["ontop"])
+        section(P, "Default for new notes", 3)
 
-        def settop():
-            n["ontop"] = top.get()
-            self.win.attributes("-topmost", n["ontop"])
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        ttk.Radiobutton(f, text="Stay on desktop (behind apps)", variable=top, value=False, command=settop).pack(anchor="w")
-        ttk.Radiobutton(f, text="Always on top", variable=top, value=True, command=settop).pack(anchor="w")
-        r += 1
-        ttk.Separator(P).grid(row=r, column=0, sticky="ew", pady=4)
-        r += 1
-        ttk.Label(P, text="This note", font=(UI, 10, "bold")).grid(row=r, column=0, **pad)
-        r += 1
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        b1 = ttk.Button(f, text="✖ Remove this note", command=lambda: self.app.delete_note(self))
-        b1.pack(side="left")
-        Tip(b1, "Remove only this note (goes to Trash first)")
-        b2 = ttk.Button(f, text="⧉ Duplicate note", command=lambda: self.app.duplicate_note(self))
-        b2.pack(side="left", padx=6)
-        Tip(b2, "Make a copy of this note")
-        r += 1
-        ttk.Separator(P).grid(row=r, column=0, sticky="ew", pady=4)
-        r += 1
-        ttk.Label(P, text="All notes", font=(UI, 10, "bold")).grid(row=r, column=0, **pad)
-        r += 1
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        b3 = ttk.Button(f, text="♻ Trash", command=self.app.open_trash)
-        b3.pack(side="left")
-        Tip(b3, "Restore or permanently delete removed notes")
-        b4 = ttk.Button(f, text="Backup & startup…", command=self.app.open_app_dialog)
-        b4.pack(side="left", padx=6)
-        Tip(b4, "Start with Windows, back up your notes")
-        r += 1
-        ttk.Separator(P).grid(row=r, column=0, sticky="ew", pady=4)
-        r += 1
-        ttk.Label(P, text="DeskNote", font=(UI, 10, "bold")).grid(row=r, column=0, **pad)
-        r += 1
-        f = ttk.Frame(P)
-        f.grid(row=r, column=0, **pad)
-        b5 = ttk.Button(f, text="Quit DeskNote", command=self.app.quit)
-        b5.pack(side="left")
-        Tip(b5, "Close all notes. Nothing is deleted")
-        b6 = ttk.Button(f, text="Restart", command=lambda: self.app.restart(d))
-        b6.pack(side="left", padx=6)
-        Tip(b6, "Close DeskNote and open it again")
-        r += 1
-        ttk.Button(d, text="Done", command=self._close_settings).pack(anchor="e", padx=10, pady=8)
-        d.update_idletasks()
-        d.geometry("+%d+%d" % (self.win.winfo_x() + 30, self.win.winfo_y() + 30))
+        def put(**kw):
+            app.defaults().update(kw)
+            refresh_default()
+        f, rows_refresh, rows_flush = font_rows(d, P, app.default_fonts, put)
+        f.grid(row=4, column=0, padx=10, pady=2, sticky="w")
+        d._flushers.append(rows_flush)
+        prev = tk.Canvas(P, width=1, height=1, bg="#fff8c4", highlightthickness=1, highlightbackground="#b59a2e")
+        prev.grid(row=5, column=0, padx=10, pady=4, sticky="ew")
+        d.preview = prev
+
+        def refresh_default():
+            rows_refresh()
+            v = app.default_fonts()
+            size = min(28, int(v["size"]))  # keep very large sizes inside the window
+            thai = (v["font"], size) if v["font"] in THAI_NATIVE else (
+                v["thai_font"], max(6, int(round(size * float(v["thai_scale"])))))
+            prev.delete("all")
+            parts = (("en", "Hello, list 123  ", (v["font"], size)),
+                     ("th", "สวัสดีครับ", thai))
+            metrics = [tkfont.Font(root=d, font=font).metrics() for _, _, font in parts]
+            base = max(m["ascent"] for m in metrics)  # both languages sit on one line
+            x = 10
+            for (tag, text, font), m in zip(parts, metrics):
+                item = prev.create_text(x, 6 + base - m["ascent"], text=text, font=font, anchor="nw",
+                                        fill="#222222", tags=tag)
+                x = prev.bbox(item)[2]
+            prev.config(height=12 + base + max(m["descent"] for m in metrics))
+        d._refreshers.append(refresh_default)
+
+        def copy_note():
+            app.defaults().update(font=n["font"], size=n["size"], thai_font=n.get("thai_font", ""),
+                                  thai_scale=n.get("thai_scale", 1.2))
+            refresh_default()
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=6, column=0, padx=10, sticky="w")
+        ttk.Button(f, text="Copy from this note", command=copy_note).pack(side="left")
+        ttk.Label(P, text="New notes always start with these fonts. Changing one note or\n"
+                          "one word does not change them. Existing notes stay as they are.",
+                  style="Soft.W.TLabel", justify="left").grid(row=7, column=0, padx=10, pady=(4, 0), sticky="w")
+
+    def _note_tab(self, d, P):
+        n = self.n
+        section(P, "Position", 0)
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=1, column=0, padx=10, pady=2, sticky="ew")
+        cards = []
+
+        def paint():
+            for value, card in cards:
+                on = bool(n["ontop"]) == value
+                bg = "#eef5fe" if on else "white"
+                card.config(bg=bg, highlightbackground=BLUE if on else "#c9cdd3",
+                            highlightcolor="#ffb000")
+                for ch in card.winfo_children():
+                    ch.config(bg=bg)
+
+        def settop(value):
+            n["ontop"] = value
+            self.win.attributes("-topmost", value)
+            paint()
+        for i, (value, icon, title, sub) in enumerate((
+                (False, "desktop", "Stay on desktop", "apps cover the note"),
+                (True, "ontop", "Always on top", "the note covers apps"))):
+            f.columnconfigure(i, weight=1, uniform="card")
+            card = tk.Frame(f, highlightthickness=2, cursor="hand2", takefocus=True, padx=6, pady=5)
+            card.grid(row=0, column=i, sticky="ew", padx=(0, 8) if i == 0 else 0)
+            tk.Label(card, image=pic(d, icon)).pack()
+            tk.Label(card, text=title, font=(UI, 10, "bold")).pack()
+            tk.Label(card, text=sub, fg="#5f6368", font=(UI, 9)).pack()
+            for wd in (card, *card.winfo_children()):
+                wd.bind("<Button-1>", lambda e, value=value: settop(value))
+            for ev in ("<Return>", "<space>"):
+                card.bind(ev, lambda e, value=value: settop(value))
+            cards.append((value, card))
+        d._refreshers.append(paint)
+        d.position_cards = cards
+
+        def buttons(row, *items):
+            f = ttk.Frame(P, style="W.TFrame")
+            f.grid(row=row, column=0, padx=10, pady=2, sticky="w")
+            for i, (text, icon, command, tip) in enumerate(items):
+                b = ttk.Button(f, text=text, image=pic(d, icon), compound="left", command=command)
+                b.pack(side="left", padx=(0 if i == 0 else 6, 0))
+                Tip(b, tip)
+
+        def flushed(fn):
+            def run():
+                for flush in d._flushers:
+                    flush()
+                fn()
+            return run
+        section(P, "This note", 2)
+        buttons(3, ("Remove this note", "remove", lambda: self.app.delete_note(self),
+                    "Remove only this note (goes to Trash first)"),
+                ("Duplicate note", "dup", flushed(lambda: self.app.duplicate_note(self)),
+                 "Make a copy of this note"))
+        section(P, "All notes", 4)
+        buttons(5, ("Trash", "trash", self.app.open_trash, "Restore or permanently delete removed notes"),
+                ("Backup & startup", "disk", self.app.open_app_dialog, "Start with Windows, back up your notes"))
+        section(P, "DeskNote", 6)
+        buttons(7, ("Quit DeskNote", "quit", flushed(self.app.quit), "Close all notes. Nothing is deleted"),
+                ("Restart", "restart", flushed(lambda: self.app.restart(d)), "Close DeskNote and open it again"))
 
     def _close_settings(self):
         if self.settings:
+            for flush in getattr(self.settings, "_flushers", []):
+                flush()  # a size typed just before Done is not lost
             self.settings.destroy()
             self.settings = None
 
@@ -1951,6 +2394,11 @@ class App:
         fams = set(tkfont.families())
         UI = "Segoe UI" if "Segoe UI" in fams else tkfont.nametofont("TkDefaultFont").actual("family")
         self.store = Store()
+        data = self.store.data
+        if "defaults" not in data:  # start from the last-chosen fonts that older versions stored
+            old = data.pop("style", {})
+            data["defaults"] = dict(font=UI, size=12, thai_font="", thai_scale=1.2)
+            data["defaults"].update((k, old[k]) for k in data["defaults"] if k in old)
         self.notes = []
         self.trash_win = None
         for n in list(self.store.data["notes"]):
@@ -1961,15 +2409,23 @@ class App:
         self.root.after(3000, self.autosave_loop)
         self.root.after(400, self.stick_loop)
 
+    def defaults(self):
+        """Fonts every new note starts with (Note settings > Text & Thai)."""
+        return self.store.data["defaults"]
+
+    def default_fonts(self):
+        """The defaults as shown in settings: an unset Thai font is the one that will be used."""
+        v = dict(self.defaults())
+        v["thai_font"] = resolve_thai(v.get("thai_font"), v["font"])
+        return v
+
     def new_note(self):
         x, y = 520, 40
         if self.notes:
             last = self.notes[-1].n
             x, y = last["x"] + 30, last["y"] + 30
         n = new_note_data(x, y)
-        n["font"] = UI
-        style = self.store.data.get("style", {})
-        n.update((k, style[k]) for k in ("font", "size", "thai_font", "thai_scale") if k in style)
+        n.update(self.defaults())
         n["color"] = PALETTE[len(self.notes) % 6]
         self.store.data["notes"].append(n)
         w = NoteWindow(self, n)
@@ -2124,18 +2580,24 @@ class App:
         d.title("DeskNote - Backup & startup")
         d.attributes("-topmost", True)
         d.resizable(False, False)
-        d.protocol("WM_DELETE_WINDOW", lambda: (d.destroy(), setattr(self, "app_win", None)))
+        d.configure(bg="white")
+        dialog_styles(d)
+
+        def close():
+            d.destroy()
+            self.app_win = None
+        d.protocol("WM_DELETE_WINDOW", close)
         pad = dict(padx=12, pady=3, sticky="w")
         r = 0
 
         def head(text):
             nonlocal r
-            ttk.Label(d, text=text, font=(UI, 10, "bold")).grid(row=r, column=0, padx=12, pady=(10, 0), sticky="w")
+            ttk.Label(d, text=text, style="Head.W.TLabel").grid(row=r, column=0, padx=12, pady=(10, 0), sticky="w")
             r += 1
 
         def note(text):
             nonlocal r
-            ttk.Label(d, text=text, wraplength=430, foreground="#666666").grid(row=r, column=0, **pad)
+            ttk.Label(d, text=text, wraplength=int(430 * scale_of(d)), style="Soft.W.TLabel").grid(row=r, column=0, **pad)
             r += 1
         head("Start with Windows")
         if IS_WIN:
@@ -2147,33 +2609,30 @@ class App:
                 except Exception as ex:
                     messagebox.showerror("DeskNote", "Could not change the startup setting:\n%s" % ex, parent=d)
             ttk.Checkbutton(d, text="Open DeskNote automatically when Windows starts", variable=st,
-                            command=setst).grid(row=r, column=0, **pad)
+                            command=setst, style="W.TCheckbutton").grid(row=r, column=0, **pad)
             r += 1
             note("Untick this to stop DeskNote from opening by itself. Your notes are not affected.")
         else:
             note("Only available on Windows.")
         head("Your notes")
-        f = ttk.Frame(d)
+        f = ttk.Frame(d, style="W.TFrame")
         f.grid(row=r, column=0, **pad)
-        ttk.Button(f, text="Back up notes…", command=lambda: self.backup(d)).pack(side="left")
+        ttk.Button(f, text="Back up notes", image=pic(d, "disk"), compound="left",
+                   command=lambda: self.backup(d)).pack(side="left")
         ttk.Button(f, text="Open notes folder", command=lambda: self.open_target(APP_DIR, d)).pack(side="left", padx=6)
         r += 1
         note("A backup is one .zip file with all notes and pictures. To move notes to another PC, copy the "
              "'.desknote' folder with DeskNote closed.")
         head("About")
         note("Version %s\nProgram: %s\nNotes folder: %s" % (APP_VERSION, self.program_path(), APP_DIR))
-        ttk.Separator(d).grid(row=r, column=0, sticky="ew", padx=12, pady=(8, 0))
-        r += 1
-        f = ttk.Frame(d)
-        f.grid(row=r, column=0, padx=12, pady=10, sticky="ew")
+        f = footer(d, close, saved=False)
+        f.grid(row=r, column=0, sticky="ew", pady=(8, 0))
         # deliberately quiet: a small link, away from the everyday buttons (it still asks before acting)
-        link = ttk.Label(f, text="Uninstall DeskNote…", font=(UI, 8, "underline"), foreground="#666666",
-                         cursor="hand2", takefocus=True)
+        link = ttk.Label(f, text="Uninstall DeskNote", style="Link.TLabel", cursor="hand2", takefocus=True)
         link.pack(side="left")
         for ev in ("<Button-1>", "<Return>", "<space>"):
             link.bind(ev, lambda e: self.uninstall(d))
         Tip(link, "Remove the startup entry and the program file. You choose whether to keep your notes")
-        ttk.Button(f, text="Close", command=lambda: (d.destroy(), setattr(self, "app_win", None))).pack(side="right")
 
     def backup(self, parent):
         self.save(manual=True)
@@ -2214,7 +2673,7 @@ class App:
         def go():
             if wipe.get() and not messagebox.askyesno(
                     "Delete all notes?", "Really delete all %d note(s) and background pictures?\n\n"
-                    "This cannot be undone. Use 'Back up notes…' first if you might want them." % n_notes,
+                    "This cannot be undone. Use 'Back up notes' first if you might want them." % n_notes,
                     parent=top, icon="warning"):
                 return
             if not messagebox.askyesno("Uninstall DeskNote?", "Uninstall DeskNote now?", parent=top, icon="warning"):
@@ -2334,8 +2793,8 @@ class App:
                 refresh()
                 self.save()
         ttk.Button(f, text="Restore", command=restore).pack(side="left", padx=2)
-        ttk.Button(f, text="Delete forever…", command=forever).pack(side="left", padx=2)
-        ttk.Button(f, text="Empty Trash…", command=empty).pack(side="left", padx=2)
+        ttk.Button(f, text="Delete forever", command=forever).pack(side="left", padx=2)
+        ttk.Button(f, text="Empty Trash", command=empty).pack(side="left", padx=2)
         refresh()
         limit_shrink(top, lb)
 
