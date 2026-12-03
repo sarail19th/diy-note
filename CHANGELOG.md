@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: confirmation and warning popups could open behind the Note settings window
 - Quit DeskNote and Restart are on the "This note & app" settings tab, and Quit is also in each note's right-click menu
 - "App & uninstall" is now "Backup & startup", with Uninstall as a small link at the bottom
 - Fixed: the font popup and Trash window could be shrunk until their buttons disappeared

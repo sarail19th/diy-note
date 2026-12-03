@@ -564,6 +564,12 @@ class NoteWindow:
         w.bind("<Control-n>", lambda e: self.app.new_note())
         w.bind("<Control-s>", lambda e: self.app.save(manual=True))
 
+    def dialog_parent(self):
+        """Owner for a popup: the settings window while it is open (it stays on top, so a popup
+        owned by the note would open behind it), otherwise the note."""
+        s = self.settings
+        return s if s and s.winfo_exists() else self.win
+
     def hide_from_taskbar(self):
         """Notes are desktop widgets: keep them out of the taskbar and Alt+Tab (Windows).
         Windows can reset the style (e.g. when transparency changes), so this is re-checked often."""
@@ -764,7 +770,7 @@ class NoteWindow:
     # ---- fit frame (drag the writing area on the picture)
     def start_fit(self):
         if not self.art_on():
-            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Themes and pictures).", parent=self.win)
+            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Themes and pictures).", parent=self.dialog_parent())
             return
         self.fitting = True
         self.place_text()
@@ -878,7 +884,7 @@ class NoteWindow:
 
     def use_theme(self, name):
         if not HAVE_PIL:
-            messagebox.showinfo("DeskNote", "Themes need Pillow. Open Command Prompt and run:\n\n    pip install pillow\n\nthen restart DeskNote.", parent=self.win)
+            messagebox.showinfo("DeskNote", "Themes need Pillow. Open Command Prompt and run:\n\n    pip install pillow\n\nthen restart DeskNote.", parent=self.dialog_parent())
             return
         t = THEMES[name]
         self.n["bg"].update(mode="theme", theme=name, frame=0.7, inset=frame_inset(name, 0.7), paper=t["paper"])
@@ -1318,7 +1324,7 @@ class NoteWindow:
         if not self.text.tag_ranges("sel"):
             self.status.config(text="Select some words first")
             return
-        c = colorchooser.askcolor(parent=self.win, title="Text color")
+        c = colorchooser.askcolor(parent=self.dialog_parent(), title="Text color")
         if c and c[1]:
             self.apply_fmt(fg=c[1])
 
@@ -1333,10 +1339,10 @@ class NoteWindow:
         t = self.text
         r = t.tag_ranges("sel")
         if not r:
-            messagebox.showinfo("DeskNote", "Select the words that should become a link first.", parent=self.win)
+            messagebox.showinfo("DeskNote", "Select the words that should become a link first.", parent=self.dialog_parent())
             return
         target = simpledialog.askstring("Link", "Paste a web address (https://...) or a folder/file path:",
-                                        parent=self.win)
+                                        parent=self.dialog_parent())
         if not target:
             return
         target = target.strip().strip('"')
@@ -1922,7 +1928,7 @@ class NoteWindow:
         b5 = ttk.Button(f, text="Quit DeskNote", command=self.app.quit)
         b5.pack(side="left")
         Tip(b5, "Close all notes. Nothing is deleted")
-        b6 = ttk.Button(f, text="Restart", command=self.app.restart)
+        b6 = ttk.Button(f, text="Restart", command=lambda: self.app.restart(d))
         b6.pack(side="left", padx=6)
         Tip(b6, "Close DeskNote and open it again")
         r += 1
@@ -1987,7 +1993,7 @@ class App:
         if not messagebox.askyesno("Remove note?",
                                    "Remove this note?\n\nIt moves to Trash for %d days. "
                                    "You can restore it from Trash (⚙ settings or the note's toolbar)." % TRASH_DAYS,
-                                   parent=w.win, icon="warning"):
+                                   parent=w.dialog_parent(), icon="warning"):
             return
         w.sync()
         n = w.n
@@ -2081,11 +2087,12 @@ class App:
         d.geometry("+%d+%d" % (max(0, x), max(0, y)))
         yes.focus_force()
 
-    def restart(self):
+    def restart(self, parent=None):
         """Save, then close and open DeskNote again."""
         prog = self.program_path()
         if not os.path.exists(prog):
-            messagebox.showwarning("DeskNote", "Cannot restart: the program file is no longer here:\n%s" % prog)
+            messagebox.showwarning("DeskNote", "Cannot restart: the program file is no longer here:\n%s" % prog,
+                                   parent=parent)
             return
         self.save(manual=True)
         lock = getattr(self, "lock", None)
@@ -2098,7 +2105,7 @@ class App:
         except OSError as ex:
             if lock:
                 self.lock = single_instance() or lock
-            messagebox.showerror("DeskNote", "Could not restart DeskNote:\n%s" % ex)
+            messagebox.showerror("DeskNote", "Could not restart DeskNote:\n%s" % ex, parent=parent)
             return
         self.root.destroy()
 
