@@ -2,7 +2,7 @@
 
 Run: double-click desknote.pyw   (needs Python 3.8+ from python.org; nothing else to install)
 
-View mode  : a plain note. Hover the top bar for  ✎ (edit)  and  ⚙ (appearance).
+View mode  : a plain note. Hover the top bar for  ✎ (edit),  ⚙ (appearance)  and  ✕ (remove).
              Drag anywhere on the top bar to move. Drag the folded corner to resize.
              Click ☐ to tick it. Ctrl+click a link or folder path to open it.
              Double-click the text (or click ✎) to edit.
@@ -95,6 +95,16 @@ def pretty_date(iso):
         return datetime.fromisoformat(iso).strftime("%d %b %Y %H:%M")
     except Exception:
         return ""
+
+
+def short_date(iso):
+    """Date for a note's top bar, kept short so the header has room. The year only if it is not this one."""
+    try:
+        d = datetime.fromisoformat(iso)
+    except Exception:
+        return ""
+    text = "%d %s" % (d.day, d.strftime("%b"))
+    return text if d.year == datetime.now().year else "%s %d" % (text, d.year)
 
 
 def first_line(n):
@@ -522,6 +532,7 @@ def crop_dialog(parent, pil, on_done):
 # ------------------------------------------------------------------ dialog look: pictures and styles
 BLUE = "#1f5fae"
 FOOT = "#f3f4f6"
+RED = "#d93025"
 
 
 def draw_icon(name, k):
@@ -676,9 +687,9 @@ def swatch(img, color, w, h):
 def dialog_styles(wd):
     """White dialogs with dark headings, so the parts stand out."""
     st = ttk.Style(wd)
-    for name in ("W.TFrame", "W.TLabel", "W.TCheckbutton", "W.TLabelframe", "W.Horizontal.TScale", "W.TSeparator"):
+    for name in ("W.TFrame", "W.TLabel", "W.TCheckbutton", "W.TRadiobutton",
+                 "W.Horizontal.TScale", "W.TSeparator"):
         st.configure(name, background="white")
-    st.configure("W.TLabelframe.Label", background="white", foreground="#5f6368")
     st.configure("Head.W.TLabel", font=(UI, 10, "bold"))
     st.configure("Soft.W.TLabel", foreground="#5f6368")
     st.configure("Value.W.TLabel", foreground=BLUE, font=(UI, 10, "bold"))
@@ -875,6 +886,11 @@ class NoteWindow:
         self.btn_col = self._lbl("▾", self.toggle_collapse, "Collapse / expand this note", always=True)
         self.btn_gear = self._lbl("⚙", self.open_settings, "Appearance & settings")
         self.btn_edit = self._lbl("✎", self.toggle_edit, "Edit this note")
+        # alone at the far right, away from edit and settings, so it is not clicked by habit
+        self.btn_x = self._lbl("✕", self.click_remove, "Remove note (goes to Trash)")
+        self.x_hot = False
+        self.btn_x.bind("<Enter>", lambda e: self.hot_x(True), add="+")
+        self.btn_x.bind("<Leave>", lambda e: self.hot_x(False), add="+")
         self.date_lbl = tk.Label(self.bar, font=(UI, 8))
         self.title_var = tk.StringVar(value=n["header"])
         self.title = tk.Entry(self.bar, textvariable=self.title_var, relief="flat", bd=0, width=1,
@@ -886,6 +902,7 @@ class NoteWindow:
             wd.bind("<ButtonPress-1>", self.drag_start)
             wd.bind("<B1-Motion>", self.drag_move)
         Tip(self.title_lbl, "Drag to move the note")
+        self.date_tip = Tip(self.date_lbl, "")  # the full date and time
         self.bottom = tk.Frame(o)
         self.status = tk.Label(self.bottom, text="", font=(UI, 8), anchor="w")
         self.status.pack(side="left", padx=8)
@@ -998,7 +1015,6 @@ class NoteWindow:
         r = row("NOTE")
         btn(r, "＋ New", self.app.new_note, "New note (Ctrl+N)")
         btn(r, "✓ Save", lambda: self.app.save(manual=True), "Save now (Ctrl+S). Notes also autosave")
-        btn(r, "✖ Remove", lambda: self.app.delete_note(self), "Remove this note (goes to Trash first)")
         btn(r, "♻ Trash", self.app.open_trash, "Restore or permanently delete removed notes")
         btn(r, "▣ Fit frame", self.start_fit, "Drag handles to resize the typing area on the background picture")
 
@@ -1048,7 +1064,7 @@ class NoteWindow:
     # ---- fit frame (drag the writing area on the picture)
     def start_fit(self):
         if not self.art_on():
-            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Look > Themes).", parent=self.dialog_parent())
+            messagebox.showinfo("DeskNote", "Pick a theme or a picture first (⚙ > Look > Theme).", parent=self.dialog_parent())
             return
         self.fitting = True
         self.place_text()
@@ -1157,18 +1173,51 @@ class NoteWindow:
         self.settings_changed()
 
     def use_color(self, c):
+        self.remember_picture()
         self.n["bg"]["mode"] = "color"
         self.n["color"] = c
         self.bg_changed()
 
-    def use_theme(self, name):
+    def use_theme(self, name, frame=0.7):
         if not HAVE_PIL:
             messagebox.showinfo("DeskNote", "Themes need Pillow. Open Command Prompt and run:\n\n    pip install pillow\n\nthen restart DeskNote.", parent=self.dialog_parent())
             return
         t = THEMES[name]
-        self.n["bg"].update(mode="theme", theme=name, frame=0.7, inset=frame_inset(name, 0.7), paper=t["paper"])
+        self.remember_picture()
+        self.n["bg"].update(mode="theme", theme=name, frame=frame, inset=frame_inset(name, frame), paper=t["paper"])
         self.n["color"] = t["main"]
         self.bg_changed()
+
+    def remember_picture(self):
+        """Keep the picture's writing area and colours before switching to something else."""
+        bg = self.n["bg"]
+        if bg["mode"] == "image":
+            bg["pic"] = dict(inset=list(bg["inset"]), paper=bg["paper"], color=self.n["color"])
+
+    def use_background(self, mode, parent):
+        """A radio button in Note settings: switch to that kind of background."""
+        bg = self.n["bg"]
+        if mode == bg["mode"]:
+            return
+        if mode == "color":
+            self.use_color(self.n["color"])
+        elif mode == "theme":
+            if bg["theme"] in THEMES:
+                self.use_theme(bg["theme"], bg.get("frame", 0.7))
+            else:
+                self.use_theme(next(iter(THEMES)))
+        elif not (HAVE_PIL and bg["image"] and os.path.exists(bg["image"])):
+            self.choose_image(parent)  # no earlier picture
+        else:
+            old = bg.get("pic")
+            if not old:
+                inset = [0.12, 0.1, 0.12, 0.14]
+                with Image.open(bg["image"]) as im:
+                    color, paper = image_colors(im.convert("RGB"), inset)
+                old = dict(inset=inset, paper=paper, color=color)
+            bg.update(mode="image", inset=list(old["inset"]), paper=old["paper"])
+            self.n["color"] = old["color"]
+            self.bg_changed()
 
     def choose_image(self, parent):
         if not HAVE_PIL:
@@ -1278,15 +1327,17 @@ class NoteWindow:
 
     def layout_bar(self):
         n = self.n
-        for wd in (self.btn_col, self.btn_gear, self.btn_edit, self.date_lbl, self.title, self.title_lbl,
-                   self.drag):
+        for wd in (self.btn_col, self.btn_gear, self.btn_edit, self.btn_x, self.date_lbl, self.title,
+                   self.title_lbl, self.drag):
             wd.pack_forget()
         self.btn_col.pack(side="left")
-        self.btn_gear.pack(side="right")
-        if not n["collapsed"]:
-            self.btn_edit.pack(side="right")
+        if not n["collapsed"]:  # a collapsed note is only its top bar: no remove button there
+            self.btn_x.pack(side="right")
+            self.btn_edit.pack(side="left")
+        self.btn_gear.pack(side="left")
         if n["show_date"]:
-            self.date_lbl.config(text=pretty_date(n["created"]))
+            self.date_lbl.config(text=short_date(n["created"]))
+            self.date_tip.text = "Added " + pretty_date(n["created"])
             self.date_lbl.pack(side="right", padx=4)
         if n["show_header"]:
             if self.editing:
@@ -1305,6 +1356,22 @@ class NoteWindow:
         c = self.fg if (v or self.editing) else self.barbg
         self.btn_gear.config(fg=c)
         self.btn_edit.config(fg=c)
+        self.paint_x()
+
+    def paint_x(self):
+        """Remove button: shown only under the mouse, red when pointed at."""
+        if self.x_hot:
+            self.btn_x.config(bg=RED, fg="white")
+        else:
+            self.btn_x.config(bg=self.barbg, fg=self.fg if self.hover else self.barbg)
+
+    def hot_x(self, on):
+        self.x_hot = on
+        self.paint_x()
+
+    def click_remove(self):
+        self.hot_x(False)
+        self.app.delete_note(self)
 
     # ---- theme
     def apply_theme(self):
@@ -2150,9 +2217,23 @@ class NoteWindow:
         ttk.Checkbutton(f, text="Show date added", variable=v_dt, command=flags,
                         style="W.TCheckbutton").pack(side="left", padx=10)
 
-        section(P, "Background color", 1)
+        # one group: a note has a plain color, a theme or a picture, never two at once
+        section(P, "Background", 1, "(pick one)")
+        v_mode = tk.StringVar(value=n["bg"]["mode"])
+        inner = dict(column=0, padx=(34, 10), pady=2, sticky="w")
+        d.mode_radios = {}
+
+        def pick():
+            want = v_mode.get()
+            v_mode.set(n["bg"]["mode"])  # moves only once the background has really changed
+            self.use_background(want, d)
+        for row, mode, text in ((2, "color", "Plain color"), (4, "theme", "Theme"), (7, "image", "My picture")):
+            rb = ttk.Radiobutton(P, text=text, value=mode, variable=v_mode, command=pick, style="W.TRadiobutton")
+            rb.grid(row=row, column=0, padx=10, pady=(3, 0), sticky="w")
+            d.mode_radios[mode] = rb
+
         sw = tk.Frame(P, bg="white")
-        sw.grid(row=2, **pad)
+        sw.grid(row=3, **inner)
         for c in PALETTE:
             b = tk.Label(sw, bg=c, width=3, height=1, relief="solid", bd=1, cursor="hand2")
             b.pack(side="left", padx=2)
@@ -2160,9 +2241,8 @@ class NoteWindow:
         ttk.Button(sw, text="Custom color", command=lambda: (lambda x: x[1] and self.use_color(x[1]))(
             colorchooser.askcolor(parent=d, color=n["color"]))).pack(side="left", padx=6)
 
-        section(P, "Themes", 3)
         th = tk.Frame(P, bg="white")
-        th.grid(row=4, **pad)
+        th.grid(row=5, **inner)
         d._refs = []
         if HAVE_PIL:
             for key, tv in THEMES.items():
@@ -2176,15 +2256,15 @@ class NoteWindow:
             tk.Label(th, bg="white", text="Themes and pictures need Pillow.\nOpen Command Prompt and run:  "
                                           "pip install pillow").pack()
 
-        box = ttk.LabelFrame(P, text="My picture", style="W.TLabelframe", padding=(8, 2, 8, 6))
-        box.grid(row=5, column=0, padx=10, pady=(6, 2), sticky="ew")
+        box = ttk.Frame(P, style="W.TFrame")
+        box.grid(row=8, **inner)
         b = ttk.Button(box, text="Use my picture", image=pic(d, "pic"), compound="left",
                        command=lambda: self.choose_image(d))
         b.pack(side="left")
         Tip(b, "Use a picture from this PC as the note background")
-        b = ttk.Button(box, text="Crop", image=pic(d, "crop"), compound="left", command=lambda: self.recrop(d))
-        b.pack(side="left", padx=6)
-        Tip(b, "Choose which part of your picture to show")
+        crop = ttk.Button(box, text="Crop", image=pic(d, "crop"), compound="left", command=lambda: self.recrop(d))
+        crop.pack(side="left", padx=6)
+        Tip(crop, "Choose which part of your picture to show")
         keep = tk.BooleanVar(value=n["bg"]["keep"])
 
         def setkeep():
@@ -2193,31 +2273,26 @@ class NoteWindow:
         c = ttk.Checkbutton(box, text="Keep proportions", variable=keep, command=setkeep, style="W.TCheckbutton")
         c.pack(side="left", padx=4)
         Tip(c, "On: the picture is not stretched")
-        f = ttk.Frame(P, style="W.TFrame")
-        f.grid(row=6, **pad)
-        ttk.Button(f, text="Set the writing area", image=pic(d, "area"), compound="left",
-                   command=lambda: self.writing_area_dialog(d)).pack(side="left")
-        ttk.Label(f, text="where the text goes", style="Soft.W.TLabel").pack(side="left", padx=8)
 
-        def slider(row, lo, hi, value, left, right, command):
+        def slider(row, lo, hi, value, left, right, command, title="", indent=10, length=220):
             """Slider with a sample picture at each end and the percentage under it."""
             f = ttk.Frame(P, style="W.TFrame")
-            f.grid(row=row, column=0, padx=10, sticky="ew")
-            f.columnconfigure(1, weight=1)
-            for col, (name, text) in ((0, left), (2, right)):
-                f.columnconfigure(col, minsize=int(80 * k))
+            f.grid(row=row, column=0, padx=(indent, 10), sticky="ew")
+            f.columnconfigure(2, weight=1)
+            if title:
+                ttk.Label(f, text=title, style="W.TLabel").grid(row=0, column=0, padx=(0, 4))
+            for col, (name, text) in ((1, left), (3, right)):
+                f.columnconfigure(col, minsize=int((70 if title else 80) * k))
                 ttk.Label(f, text=text, image=pic(d, name), compound="top",
                           style="Soft.W.TLabel").grid(row=0, column=col, rowspan=2)
             var = tk.DoubleVar(value=value)
-            sc = ttk.Scale(f, from_=lo, to=hi, variable=var, command=command, length=int(220 * k),
+            sc = ttk.Scale(f, from_=lo, to=hi, variable=var, command=command, length=int(length * k),
                            style="W.Horizontal.TScale")
-            sc.grid(row=0, column=1, sticky="ew", padx=6)
+            sc.grid(row=0, column=2, sticky="ew", padx=6)
             sc.var = var  # keep the variable linked for as long as the slider exists
             pct = ttk.Label(f, text="%d%%" % round(value * 100), style="Value.W.TLabel")
-            pct.grid(row=1, column=1)
+            pct.grid(row=1, column=2)
             return sc, var, pct
-
-        section(P, "Frame width", 7, "(themes only)")
 
         def setframe(v):
             bg = n["bg"]
@@ -2231,27 +2306,40 @@ class NoteWindow:
             self.place_text()
             self.render_bg_soon()
             self.touch()
-        fscale, fvar, fpct = slider(8, 0.3, 1.5, n["bg"].get("frame", 1.0), ("thin", "Thinner"),
-                                    ("thick", "Thicker"), setframe)
+        fscale, fvar, fpct = slider(6, 0.3, 1.5, n["bg"].get("frame", 1.0), ("thin", "Thinner"),
+                                    ("thick", "Thicker"), setframe, "Frame width", 34, 160)
 
-        def frame_state():
-            on = n["bg"]["mode"] == "theme"
+        section(P, "Writing area", 9, "(themes and pictures)")
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=10, **pad)
+        area = ttk.Button(f, text="Set the writing area", image=pic(d, "area"), compound="left",
+                          command=lambda: self.writing_area_dialog(d))
+        area.pack(side="left")
+        ttk.Label(f, text="where the text goes", style="Soft.W.TLabel").pack(side="left", padx=8)
+
+        def background_state():
+            mode = n["bg"]["mode"]
+            v_mode.set(mode)
+            for wd, modes in ((crop, ("image",)), (c, ("image",)), (area, ("theme", "image"))):
+                wd.state(["!disabled" if mode in modes else "disabled"])
+            on = mode == "theme"
             fscale.state(["!disabled" if on else "disabled"])
             if on:
                 fvar.set(n["bg"].get("frame", 1.0))
                 fpct.config(text="%d%%" % round(n["bg"].get("frame", 1.0) * 100), style="Value.W.TLabel")
             else:
                 fpct.config(text="Pick a theme first", style="Soft.W.TLabel")
-        d._refreshers.append(frame_state)
+        d._refreshers.append(background_state)
         d.frame_scale, d.frame_pct = fscale, fpct
+        d.crop_button, d.keep_check, d.area_button = crop, c, area
 
-        section(P, "Opacity", 9)
+        section(P, "Opacity", 11)
 
         def setalpha(v):
             n["alpha"] = round(float(v), 2)
             opct.config(text="%d%%" % round(n["alpha"] * 100))
             self.apply_alpha()
-        oscale, _, opct = slider(10, 0.3, 1.0, n["alpha"], ("faded", "See-through"), ("solid", "Solid"), setalpha)
+        oscale, _, opct = slider(12, 0.3, 1.0, n["alpha"], ("faded", "See-through"), ("solid", "Solid"), setalpha)
         d.alpha_scale, d.alpha_pct = oscale, opct
 
     def _text_tab(self, d, P):
@@ -2449,7 +2537,7 @@ class App:
         if not messagebox.askyesno("Remove note?",
                                    "Remove this note?\n\nIt moves to Trash for %d days. "
                                    "You can restore it from Trash (⚙ settings or the note's toolbar)." % TRASH_DAYS,
-                                   parent=w.dialog_parent(), icon="warning"):
+                                   parent=w.dialog_parent(), icon="warning", default="no"):
             return
         w.sync()
         n = w.n
