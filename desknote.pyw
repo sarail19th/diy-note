@@ -8,6 +8,8 @@ View mode  : a plain note. Hover it for  ⚙ (appearance)  and  ✕ (remove)  on
              Click ☐ to tick it. Ctrl+click a link or folder path to open it.
              Double-click the text (or click ✎) to edit.
 Desktop    : optionally, right-click > New > DeskNote (Backup & startup turns it on).
+Groups     : right-click a note > Group. A tab at the right screen edge opens and closes each group;
+             right-click the tab for more, including its style (one tab, or a tab per group).
 Edit mode  : toolbars appear on the note (Format / Insert / Note). Click ✔ when done.
 Data is saved automatically (every 3 s) to  ~/.desknote/data.json
 Removed notes go to Trash for 30 days.
@@ -51,6 +53,9 @@ NEW_TYPE_KEY = r"Software\Classes\DeskNote.NewNote"
 TRASH_DAYS = 30
 
 PALETTE = ["#fff3a0", "#ffd6e0", "#c9f2c7", "#bfe3ff", "#e3d4ff", "#ffe0b8", "#e8e8e8", "#2b2b2b"]
+GROUP_COLORS = (("Blue", "#4a90e2"), ("Green", "#5bb56a"), ("Pink", "#e8728f"), ("Yellow", "#f2c230"),
+                ("Purple", "#9b7be0"), ("Orange", "#e88f3a"))
+EDGE_STYLES = (("A", "One tab"), ("B", "A tab per group"))
 FONTS = ["Segoe UI", "Calibri", "Arial", "Tahoma", "Georgia", "Times New Roman", "Consolas", "Comic Sans MS"]
 SIZES = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32]
 EMOJI = list("☺☻♥♡★☆✔✘✿❀☀☁☂☎✉✎✂⚑⚠⚡♪♫☕⌚✈☑☐➜➤❗❓✨☘♠♣♦✓✗☼☾♀♂❤➕➖⚙⛔")
@@ -118,6 +123,21 @@ def short_date(iso):
 def first_line(n):
     s = "".join(seg for seg, _ in n.get("text", [])).strip()
     return s.split("\n")[0] if s else "(empty)"
+
+
+def keep_off_taskbar(hwnd):
+    """Make a window a tool window, so it is not in the taskbar or Alt+Tab (Windows)."""
+    u = ctypes.windll.user32
+    ex = u.GetWindowLongW(hwnd, -20)
+    if (ex & 0x00000080) and not (ex & 0x00040000):
+        return
+    u.SetWindowLongW(hwnd, -20, (ex & ~0x00040000) | 0x00000080)  # remove APPWINDOW, add TOOLWINDOW
+    u.ShowWindow(hwnd, 0)
+    u.ShowWindow(hwnd, 8)  # SW_SHOWNA: re-map without stealing focus
+
+
+def window_handle(win):
+    return ctypes.windll.user32.GetAncestor(win.winfo_id(), 2) or win.winfo_id()
 
 
 def startup_path():
@@ -348,7 +368,9 @@ class Tip:
             tw.attributes("-topmost", True)
             tk.Label(tw, text=self.text, bg="#333333", fg="#f5f5f5", padx=6, pady=2,
                      font=(UI, 9)).pack()
-            tw.geometry("+%d+%d" % (self.w.winfo_rootx(), self.w.winfo_rooty() + self.w.winfo_height() + 4))
+            tw.update_idletasks()  # keep it on the screen when the widget is at the right edge
+            x = max(0, min(self.w.winfo_rootx(), tw.winfo_screenwidth() - tw.winfo_reqwidth()))
+            tw.geometry("+%d+%d" % (x, self.w.winfo_rooty() + self.w.winfo_height() + 4))
         except tk.TclError:
             self.tw = None
 
@@ -952,8 +974,11 @@ class NoteWindow:
         n.setdefault("bg", default_bg())
         for k, v in default_bg().items():
             n["bg"].setdefault(k, v)
+        self.hidden = app.group_closed(n)  # its group is closed: built, but not shown
         w = tk.Toplevel(app.root)
         self.win = w
+        if self.hidden:
+            w.withdraw()
         w.overrideredirect(True)
         sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
         n["x"] = max(-n["w"] + 80, min(n["x"], sw - 80))
@@ -986,17 +1011,10 @@ class NoteWindow:
     def hide_from_taskbar(self):
         """Notes are desktop widgets: keep them out of the taskbar and Alt+Tab (Windows).
         Windows can reset the style (e.g. when transparency changes), so this is re-checked often."""
-        if os.name != "nt":
+        if os.name != "nt" or self.hidden:  # re-mapping a hidden note would show it
             return
         try:
-            u = ctypes.windll.user32
-            h = self.hwnd()
-            ex = u.GetWindowLongW(h, -20)
-            if (ex & 0x00000080) and not (ex & 0x00040000):
-                return
-            u.SetWindowLongW(h, -20, (ex & ~0x00040000) | 0x00000080)  # remove APPWINDOW, add TOOLWINDOW
-            u.ShowWindow(h, 0)
-            u.ShowWindow(h, 8)  # SW_SHOWNA: re-map without stealing focus
+            keep_off_taskbar(self.hwnd())
         except Exception:
             pass
 
@@ -2121,6 +2139,18 @@ class NoteWindow:
         if not self.editing:
             m.add_command(label="Edit this note", command=lambda: self.set_editing(True))
         m.add_separator()
+        sub = tk.Menu(m, tearoff=0)
+        mine = self.app.group_of(self.n)
+        self._group_var = tk.StringVar(master=self.win, value=mine["id"] if mine else "none")
+        sub.add_radiobutton(label="No group", variable=self._group_var, value="none",
+                            command=lambda: self.app.assign(self, ""))
+        for g in self.app.groups():
+            sub.add_radiobutton(label=g["name"], variable=self._group_var, value=g["id"],
+                                command=lambda g=g: self.app.assign(self, g["id"]))
+        sub.add_separator()
+        sub.add_command(label="New group", command=lambda: self.app.new_group(self))
+        m.add_cascade(label="Group", menu=sub)
+        m.add_separator()
         m.add_command(label="Quit DeskNote", command=self.app.quit)
         try:
             m.tk_popup(e.x_root, e.y_root)
@@ -2188,6 +2218,7 @@ class NoteWindow:
 
     # ---- window behaviour
     def activate(self, e=None):
+        self.app.edge.close_panel()
         self.win.lift()
         if e is not None and e.widget is self.text:
             self.text.focus_force()
@@ -2195,8 +2226,7 @@ class NoteWindow:
             self.win.focus_force()
 
     def hwnd(self):
-        u = ctypes.windll.user32
-        return u.GetAncestor(self.win.winfo_id(), 2) or self.win.winfo_id()
+        return window_handle(self.win)
 
     def on_enter(self, e=None):
         self.hover = True
@@ -2260,10 +2290,37 @@ class NoteWindow:
     def sync(self):
         n = self.n
         n["text"] = self.dump_text()
+        if self.hidden:  # a hidden window may not know its size: keep what it had when shown
+            return
         n["x"], n["y"] = self.win.winfo_x(), self.win.winfo_y()
         n["w"] = self._pre_w if (self.editing and self.win.winfo_width() == self._forced_w) else self.win.winfo_width()
         if not n["collapsed"]:
             n["h"] = self.win.winfo_height() - (self._extra if self.editing else 0)
+
+    def set_hidden(self, hide):
+        """Take the note off the screen, or bring it back as it was (its group closed or opened)."""
+        if hide == self.hidden:
+            return
+        n, w = self.n, self.win
+        if hide:
+            self._close_settings()
+            if self.editing:
+                self.set_editing(False)
+            self.end_fit()
+            w.update_idletasks()
+            self.sync()
+            self.hidden = True
+            self.hover = False
+            self.show_btns(False)
+            w.withdraw()
+            return
+        self.hidden = False
+        height = self.bar.winfo_reqheight() + 2 if n["collapsed"] else n["h"]
+        w.geometry("%dx%d+%d+%d" % (n["w"], height, n["x"], n["y"]))
+        w.deiconify()
+        w.attributes("-topmost", bool(n["ontop"]))
+        w.update_idletasks()
+        self.apply_alpha()  # also keeps it out of the taskbar
 
     def set_status(self, s):
         self._status = s
@@ -2622,8 +2679,18 @@ class NoteWindow:
         section(P, "All notes", 4)
         buttons(5, ("Trash", "trash", self.app.open_trash, "Restore or permanently delete removed notes"),
                 ("Backup & startup", "disk", self.app.open_app_dialog, "Start with Windows, back up your notes"))
-        section(P, "DeskNote", 6)
-        buttons(7, ("Quit DeskNote", "quit", flushed(self.app.quit), "Close all notes. Nothing is deleted"),
+        section(P, "Edge tab for groups", 6, soft="shown once you have a group")
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=7, column=0, padx=10, pady=2, sticky="w")
+        style = tk.StringVar(master=d, value=self.app.edge_style())
+        for i, (value, label) in enumerate(EDGE_STYLES):
+            ttk.Radiobutton(f, text=label, variable=style, value=value, style="W.TRadiobutton",
+                            command=lambda: self.app.set_edge_style(style.get())).pack(
+                side="left", padx=(0 if i == 0 else 14, 0))
+        d._refreshers.append(lambda: style.set(self.app.edge_style()))
+        d.edge_style_var = style
+        section(P, "DeskNote", 8)
+        buttons(9,("Quit DeskNote", "quit", flushed(self.app.quit), "Close all notes. Nothing is deleted"),
                 ("Restart", "restart", flushed(lambda: self.app.restart(d)), "Close DeskNote and open it again"))
 
     def _close_settings(self):
@@ -2632,6 +2699,316 @@ class NoteWindow:
                 flush()  # a size typed just before Done is not lost
             self.settings.destroy()
             self.settings = None
+
+
+# ------------------------------------------------------------------ edge tab for note groups
+DARK, DARK_HOT, SOFT = "#202429", "#363b43", "#9aa1ab"
+
+
+class EdgeBar:
+    """The tab at the right edge of the screen that opens and closes note groups.
+    Style "A" is one small tab with a list beside it, style "B" is one tab per group."""
+    CLEAR = "#010203"  # painted where a window is to be see-through
+
+    def __init__(self, app):
+        self.app = app
+        self.scale = scale_of(app.root)
+        self.tabs = []  # windows, reused so that a redraw does not flicker
+        self.panel = None
+        self._job = None
+        self._press = None
+
+    def px(self, v):
+        return int(round(v * self.scale))
+
+    def work_area(self):
+        """(left, top, right, bottom) of the main screen without the taskbar."""
+        if IS_WIN:
+            r = ctypes.wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):
+                return r.left, r.top, r.right, r.bottom
+        return 0, 0, self.app.root.winfo_screenwidth(), self.app.root.winfo_screenheight()
+
+    # ---- the tabs
+    def refresh(self):
+        """Redraw soon (not inside the click that asked: it may remove the window clicked)."""
+        if not self._job:
+            self._job = self.app.root.after_idle(self.draw)
+
+    def _new_window(self):
+        w = tk.Toplevel(self.app.root)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        c = w.canvas = tk.Canvas(w, highlightthickness=0, bd=0, bg=self.CLEAR, cursor="hand2", width=1, height=1)
+        c.pack(fill="both", expand=True)
+        if IS_WIN:
+            w.attributes("-transparentcolor", self.CLEAR)
+        c.bind("<ButtonPress-1>", self._down)
+        c.bind("<B1-Motion>", self._drag)
+        c.bind("<ButtonRelease-1>", lambda e, w=w: self._up(w))
+        c.bind("<Button-3>", lambda e, w=w: self.menu(w.group, e.x_root, e.y_root))
+        w.tip = Tip(c, "")
+        return w
+
+    def _wanted(self):
+        """(kind, group, width, height, color, opacity) for each tab. None without groups."""
+        groups = self.app.groups()
+        if not groups:
+            return []
+        if self.app.edge_style() == "A":
+            return [("one", None, self.px(22), self.px(max(80, 24 + 16 * len(groups[:8]))), DARK,
+                     0.9 if self.panel else 0.6)]
+        font = tkfont.Font(root=self.app.root, font=(UI, 9, "bold"))
+        out = [("group", g, self.px(33 if g["open"] else 27),
+                max(self.px(60), font.measure(self.label(g)) + self.px(22)), g["color"],
+                0.92 if g["open"] else 0.5) for g in groups]
+        return out + [("add", None, self.px(27), self.px(27), DARK, 0.6)]
+
+    @staticmethod
+    def label(g):
+        return g["name"] if len(g["name"]) <= 16 else g["name"][:15] + "…"
+
+    def top_for(self, total):
+        _, top, _, bottom = self.work_area()
+        y = self.app.store.data["edge"].get("y")
+        if y is None:
+            y = top + (bottom - top) // 3
+        return max(top, min(int(y), bottom - total))
+
+    def draw(self):
+        self._job = None
+        wanted = self._wanted()
+        if not wanted:
+            self.close_panel()
+        while len(self.tabs) > len(wanted):
+            self.tabs.pop().destroy()
+        while len(self.tabs) < len(wanted):
+            self.tabs.append(self._new_window())
+        for w, (kind, group, width, height, color, alpha) in zip(self.tabs, wanted):
+            w.kind, w.group, w.size = kind, group, (width, height)
+            self._paint(w, color)
+            w.attributes("-alpha", alpha)
+        self.place()
+        if self.panel:
+            self.fill_panel()
+
+    def place(self):
+        right = self.work_area()[2]
+        gap = self.px(4)
+        y = self.top_for(sum(w.size[1] + gap for w in self.tabs) - gap)
+        for w in self.tabs:
+            width, height = w.size
+            w.geometry("%dx%d+%d+%d" % (width, height, right - width, y))
+            if w.state() == "withdrawn":
+                w.deiconify()
+                w.update_idletasks()
+                if IS_WIN:
+                    try:
+                        keep_off_taskbar(window_handle(w))
+                    except Exception:
+                        pass
+            y += height + gap
+
+    def top(self):
+        """Where the first tab is meant to be."""
+        return self.top_for(sum(w.size[1] + self.px(4) for w in self.tabs) - self.px(4))
+
+    def _paint(self, w, color):
+        c, (width, height) = w.canvas, w.size
+        c.delete("all")
+        r = self.px(8)
+        for x, y in ((0, 0), (0, height - 2 * r - 1)):  # rounded on the left, square at the screen edge
+            c.create_oval(x, y, x + 2 * r, y + 2 * r, fill=color, outline="")
+        c.create_rectangle(r, 0, width, height, fill=color, outline="")
+        c.create_rectangle(0, r, r, height - r, fill=color, outline="")
+        if w.kind == "one":  # a dot per group: filled while open, a ring while closed
+            groups = self.app.groups()[:8]
+            y = height / 2 - self.px(16) * (len(groups) - 1) / 2
+            d = self.px(4)
+            for g in groups:
+                c.create_oval(width / 2 - d, y - d, width / 2 + d, y + d, width=self.px(1.5), outline=g["color"],
+                              fill=g["color"] if g["open"] else color)
+                y += self.px(16)
+            w.tip.text = "Note groups (drag to move)"
+        elif w.kind == "group":
+            c.create_text(width / 2, height / 2, text=self.label(w.group), angle=270, fill=fg_for(color),
+                          font=(UI, 9, "bold"))
+            w.tip.text = "%s %s (right-click for more)" % ("Close" if w.group["open"] else "Open", w.group["name"])
+        else:
+            c.create_text(width / 2, height / 2, text="＋", fill="white", font=(UI, 11, "bold"))
+            w.tip.text = "New group"
+
+    def _down(self, e):
+        self._press = [e.y_root, self.tabs[0].winfo_y(), False]
+
+    def _drag(self, e):
+        if not self._press:
+            return
+        start, top, moved = self._press
+        if moved or abs(e.y_root - start) > self.px(5):
+            self._press[2] = True
+            self.close_panel()
+            self.app.store.data["edge"]["y"] = top + e.y_root - start
+            self.app.store.data["edge"]["y"] = self.top()  # remember a place that is on the screen
+            self.place()
+
+    def _up(self, w):
+        press, self._press = self._press, None
+        if not press or press[2]:  # a drag is not a click
+            return
+        if w.kind == "one":
+            self.toggle_panel()
+        elif w.kind == "group":
+            self.app.click_group(w.group)
+        else:
+            self.app.new_group()
+
+    # ---- the list beside the single tab
+    def toggle_panel(self):
+        if self.panel:
+            self.close_panel()
+        else:
+            self.open_panel()
+
+    def open_panel(self):
+        p = self.panel = tk.Toplevel(self.app.root)
+        p.withdraw()
+        p.overrideredirect(True)
+        p.attributes("-topmost", True)
+        p.attributes("-alpha", 0.95)
+        p.configure(bg=DARK)
+        p.bind("<Escape>", lambda e: self.close_panel())
+        self.draw()
+        p.deiconify()
+        if IS_WIN:
+            try:
+                p.update_idletasks()
+                keep_off_taskbar(window_handle(p))
+                ctypes.windll.user32.SetForegroundWindow(window_handle(p))
+            except Exception:
+                pass
+        p.focus_force()
+        self.app.root.after(300, self._watch, p)
+
+    def close_panel(self):
+        p, self.panel = self.panel, None
+        if p:
+            p.destroy()
+            self.refresh()
+
+    def _watch(self, p):
+        """Close the list once another program is being used."""
+        if p is not self.panel:
+            return
+        if IS_WIN:
+            u = ctypes.windll.user32
+            fg, pid = u.GetForegroundWindow(), ctypes.c_ulong()
+            u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+            if fg and pid.value != os.getpid():
+                self.close_panel()
+                return
+        self.app.root.after(300, self._watch, p)
+
+    def _link(self, parent, text, command, **kw):
+        lb = tk.Label(parent, text=text, cursor="hand2", bg=DARK, fg="#8fc0ff", font=(UI, 9), **kw)
+        lb.bind("<Button-1>", lambda e: command())
+        return lb
+
+    def fill_panel(self):
+        p = self.panel
+        for child in p.winfo_children():
+            child.destroy()
+        tk.Label(p, text="Note groups", bg=DARK, fg=SOFT, font=(UI, 10, "bold")).pack(
+            anchor="w", padx=self.px(11), pady=(self.px(7), self.px(3)))
+        p.rows = []
+        for g in self.app.groups():
+            self._row(p, g)
+        tk.Frame(p, bg="#444a53", height=1).pack(fill="x", pady=(self.px(4), 0))
+        f = tk.Frame(p, bg=DARK)
+        f.pack(fill="x", padx=self.px(11), pady=self.px(6))
+        self._link(f, "＋ New group", self.app.new_group).pack(side="left")
+        self._link(f, "Close all", lambda: self.app.set_all(False)).pack(side="right")
+        self._link(f, "Open all", lambda: self.app.set_all(True)).pack(side="right", padx=(self.px(16), self.px(12)))
+        p.update_idletasks()
+        width = max(self.px(230), p.winfo_reqwidth())
+        height = p.winfo_reqheight()
+        _, top, right, bottom = self.work_area()
+        tab = self.tabs[0]
+        y = max(top, min(self.top() - self.px(20), bottom - height))
+        p.geometry("%dx%d+%d+%d" % (width, height, right - tab.size[0] - width, y))
+
+    def _row(self, p, g):
+        row = tk.Frame(p, bg=DARK, cursor="hand2")
+        row.pack(fill="x")
+        size = self.px(12)
+        chip = tk.Canvas(row, width=size, height=size, bg=g["color"], highlightthickness=0)
+        chip.pack(side="left", padx=(self.px(11), self.px(7)), pady=self.px(7))
+        name = tk.Label(row, text=self.label(g), bg=DARK, fg="#eeeeee", font=(UI, 10), anchor="w")
+        name.pack(side="left", fill="x", expand=True)
+        more = tk.Label(row, text="⋯", bg=DARK, fg=SOFT, font=(UI, 11, "bold"), padx=self.px(6))
+        more.pack(side="right", padx=(0, self.px(5)))
+        width, height, k = self.px(30), self.px(16), self.px(2)
+        switch = tk.Canvas(row, width=width, height=height, bg=DARK, highlightthickness=0)
+        switch.pack(side="right", padx=self.px(4))
+        track = "#4a90e2" if g["open"] else "#555b64"
+        switch.create_oval(0, 0, height, height, fill=track, outline="")
+        switch.create_oval(width - height, 0, width, height, fill=track, outline="")
+        switch.create_rectangle(height / 2, 0, width - height / 2, height + 1, fill=track, outline="")
+        x = width - height if g["open"] else 0
+        switch.create_oval(x + k, k, x + height - k, height - k, fill="white", outline="")
+        count = tk.Label(row, text=str(len(self.app.notes_in(g))), bg=DARK, fg=SOFT, font=(UI, 9))
+        count.pack(side="right", padx=self.px(4))
+        parts = (row, chip, name, count, switch, more)
+
+        def hot(on):
+            for wd in (row, name, count, switch, more):
+                wd.config(bg=DARK_HOT if on else DARK)
+        row.bind("<Enter>", lambda e: hot(True))
+        row.bind("<Leave>", lambda e: hot(False))
+        for wd in parts:
+            wd.bind("<Button-3>", lambda e: self.menu(g, e.x_root, e.y_root))
+            if wd is not more:
+                wd.bind("<Button-1>", lambda e: self.app.click_group(g))
+        more.bind("<Button-1>", lambda e: self.menu(g, e.x_root, e.y_root))
+        p.rows.append((g, switch, more))
+
+    # ---- right-click menu
+    def build_menu(self, g):
+        app = self.app
+        m = tk.Menu(app.root, tearoff=0)
+        if g:
+            m.add_command(label="Close group" if g["open"] else "Open group",
+                          command=lambda: app.set_open(g, not g["open"]))
+            m.add_command(label="Rename", command=lambda: app.rename_group(g))
+            colors = tk.Menu(m, tearoff=0)
+            self._color_var = tk.StringVar(master=app.root, value=g["color"])
+            for label, c in GROUP_COLORS:
+                colors.add_radiobutton(label=label, variable=self._color_var, value=c,
+                                       command=lambda c=c: app.color_group(g, c))
+            m.add_cascade(label="Colour", menu=colors)
+            m.add_command(label="Delete group", command=lambda: app.delete_group(g))
+            m.add_separator()
+        m.add_command(label="New group", command=app.new_group)
+        m.add_command(label="Open all groups", command=lambda: app.set_all(True))
+        m.add_command(label="Close all groups", command=lambda: app.set_all(False))
+        style = tk.Menu(m, tearoff=0)
+        self._style_var = tk.StringVar(master=app.root, value=app.edge_style())
+        for value, label in EDGE_STYLES:
+            style.add_radiobutton(label=label, variable=self._style_var, value=value,
+                                  command=lambda value=value: app.set_edge_style(value))
+        m.add_cascade(label="Style", menu=style)
+        m.add_separator()
+        m.add_command(label="New note", command=app.new_note)
+        m.add_command(label="Quit DeskNote", command=app.quit)  # reachable even with every note closed
+        return m
+
+    def menu(self, g, x, y):
+        m = self.build_menu(g)
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
 
 
 # ------------------------------------------------------------------ app
@@ -2648,14 +3025,19 @@ class App:
             old = data.pop("style", {})
             data["defaults"] = dict(font=UI, size=12, thai_font="", thai_scale=1.2)
             data["defaults"].update((k, old[k]) for k in data["defaults"] if k in old)
+        data.setdefault("groups", [])  # {id, name, color, open}; a note's "group" is an id
+        data.setdefault("edge", {"style": "A", "y": None})
         self.notes = []
         self.trash_win = None
+        self.name_win = None
+        self.edge = EdgeBar(self)
         for n in list(self.store.data["notes"]):
             n.setdefault("font", UI)
             self.notes.append(NoteWindow(self, n))
         self.first_run = not self.notes
         if not self.notes:
             self.new_note()
+        self.edge.draw()
         self.root.after(3000, self.autosave_loop)
         self.root.after(400, self.stick_loop)
 
@@ -2668,6 +3050,170 @@ class App:
         v = dict(self.defaults())
         v["thai_font"] = resolve_thai(v.get("thai_font"), v["font"])
         return v
+
+    # ---- groups
+    def groups(self):
+        return self.store.data["groups"]
+
+    def group_of(self, n):
+        return next((g for g in self.groups() if g["id"] == n.get("group")), None)
+
+    def group_closed(self, n):
+        g = self.group_of(n)
+        return bool(g) and not g["open"]
+
+    def notes_in(self, g):
+        return [w for w in self.notes if w.n.get("group") == g["id"]]
+
+    def groups_changed(self):
+        self.edge.refresh()
+        self.save()
+
+    def click_group(self, g):
+        """A click on the tab or the list: open or close. An open group that other programs cover
+        is brought forward instead, as closing what cannot be seen would look like nothing."""
+        mine = self.notes_in(g)
+        if g["open"] and mine and self.covered(mine):
+            self.raise_notes(mine)
+        else:
+            self.set_open(g, not g["open"])
+
+    def set_open(self, g, on):
+        g["open"] = bool(on)
+        mine = self.notes_in(g)
+        for w in mine:
+            w.set_hidden(not on)
+        if on:
+            self.raise_notes(mine)
+        self.groups_changed()
+
+    def set_all(self, on):
+        for g in self.groups():
+            self.set_open(g, on)
+
+    def raise_notes(self, wins):
+        """Bring notes in front. They sink back (unless always on top) once another program is used."""
+        if not wins:
+            return
+        if IS_WIN:
+            try:
+                ctypes.windll.user32.SetForegroundWindow(wins[-1].hwnd())
+            except Exception:
+                pass
+        for w in wins:
+            w.win.lift()
+
+    def covered(self, wins):
+        """True if none of these notes can be seen at its middle or near its corners."""
+        if not IS_WIN:
+            return False
+        try:
+            u = ctypes.WinDLL("user32")
+            u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [ctypes.wintypes.POINT], ctypes.c_void_p
+            u.GetAncestor.argtypes, u.GetAncestor.restype = [ctypes.c_void_p, ctypes.c_uint], ctypes.c_void_p
+            ours = {w.hwnd() for w in self.notes if not w.hidden}
+            for w in wins:
+                x, y = w.win.winfo_rootx(), w.win.winfo_rooty()
+                width, height = w.win.winfo_width(), w.win.winfo_height()
+                for fx, fy in ((.5, .5), (.1, .1), (.9, .1), (.1, .9), (.9, .9)):
+                    h = u.WindowFromPoint(ctypes.wintypes.POINT(x + int(width * fx), y + int(height * fy)))
+                    if h and u.GetAncestor(h, 2) in ours:
+                        return False
+            return True
+        except Exception:
+            return False
+
+    def assign(self, w, gid):
+        w.n["group"] = gid
+        g = self.group_of(w.n)
+        if g and not g["open"]:  # open it, so the note does not just vanish
+            self.set_open(g, True)
+        else:
+            self.groups_changed()
+
+    def ask_group_name(self, title, initial, done):
+        if self.name_win and self.name_win.winfo_exists():
+            self.name_win.destroy()
+        self.edge.close_panel()
+        d = self.name_win = tk.Toplevel(self.root)
+        d.title(title)
+        d.attributes("-topmost", True)
+        d.resizable(False, False)
+        ttk.Label(d, text="Group name").pack(anchor="w", padx=14, pady=(12, 2))
+        var = d.var = tk.StringVar(master=d, value=initial)
+        var.trace_add("write", lambda *a: len(var.get()) > 24 and var.set(var.get()[:24]))
+        entry = ttk.Entry(d, textvariable=var, width=28, font=(UI, 11))
+        entry.pack(padx=14)
+
+        def ok(_=None):
+            name = var.get().strip()
+            if name:
+                d.destroy()
+                done(name)
+        bt = ttk.Frame(d)
+        bt.pack(anchor="e", padx=11, pady=10)
+        ttk.Button(bt, text="OK", command=ok, default="active").pack(side="left", padx=3)
+        ttk.Button(bt, text="Cancel", command=d.destroy).pack(side="left", padx=3)
+        d.bind("<Return>", ok)
+        d.bind("<Escape>", lambda e: d.destroy())
+        d.ok = ok
+        d.update_idletasks()  # next to the pointer, fully on screen
+        x = min(d.winfo_pointerx() - 40, d.winfo_screenwidth() - d.winfo_reqwidth() - 20)
+        y = min(d.winfo_pointery() - 20, d.winfo_screenheight() - d.winfo_reqheight() - 80)
+        d.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        entry.focus_force()
+        entry.select_range(0, "end")
+
+    def new_group(self, w=None):
+        """Ask for a name; the note it was asked from, if any, goes into the new group."""
+        def done(name):
+            used = [g["color"] for g in self.groups()]
+            color = min((c for _, c in GROUP_COLORS), key=used.count)
+            g = {"id": uuid.uuid4().hex, "name": name, "color": color, "open": True}
+            self.groups().append(g)
+            if w in self.notes:
+                w.n["group"] = g["id"]
+            self.groups_changed()
+        self.ask_group_name("New group", "", done)
+
+    def rename_group(self, g):
+        def done(name):
+            g["name"] = name
+            self.groups_changed()
+        self.ask_group_name("Rename group", g["name"], done)
+
+    def color_group(self, g, color):
+        g["color"] = color
+        self.groups_changed()
+
+    def delete_group(self, g):
+        """The notes are kept and, being in no group, shown."""
+        mine = self.notes_in(g)
+        self.edge.close_panel()
+        if mine and not messagebox.askyesno(
+                "Delete group?", "Delete the group \"%s\"?\n\nIts %d note(s) are kept and always shown."
+                % (g["name"], len(mine)), icon="warning", default="no",
+                parent=self.edge.tabs[0] if self.edge.tabs else mine[0].win):
+            return
+        self.groups().remove(g)
+        for n in self.store.data["notes"] + self.store.data["trash"]:
+            if n.get("group") == g["id"]:
+                n["group"] = ""
+        for w in mine:
+            w.set_hidden(False)
+        self.raise_notes(mine)
+        self.groups_changed()
+
+    def edge_style(self):
+        return "B" if self.store.data["edge"].get("style") == "B" else "A"
+
+    def set_edge_style(self, style):
+        self.store.data["edge"]["style"] = style
+        self.edge.close_panel()
+        for w in self.notes:
+            if w.settings:
+                w.settings._refresh()
+        self.groups_changed()
 
     def new_note(self, at=None):
         x, y = 520, 40
@@ -2712,7 +3258,7 @@ class App:
         n.pop("deleted", None)
         self.store.data["notes"].append(n)
         self.notes.append(NoteWindow(self, n))
-        self.save()
+        self.groups_changed()
 
     def delete_note(self, w):
         w.sync()
@@ -2734,6 +3280,7 @@ class App:
         w.close()
         if not self.notes:
             self.new_note()
+        self.edge.refresh()
         self.save()
 
     def save(self, manual=False):
@@ -2757,13 +3304,14 @@ class App:
         if IS_WIN:
             try:
                 u = ctypes.windll.user32
-                for w in self.notes:
+                shown = [w for w in self.notes if not w.hidden]
+                for w in shown:
                     w.hide_from_taskbar()
                 fg = u.GetForegroundWindow()
                 pid = ctypes.c_ulong()
                 u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
                 if pid.value != os.getpid():
-                    for w in self.notes:
+                    for w in shown:
                         if not w.n["ontop"]:
                             u.SetWindowPos(w.hwnd(), 1, 0, 0, 0, 0, 0x0013)
             except Exception:
@@ -3068,8 +3616,11 @@ class App:
             n.pop("deleted", None)
             self.store.data["notes"].append(n)
             self.notes.append(NoteWindow(self, n))
+            g = self.group_of(n)
+            if g and not g["open"]:
+                self.set_open(g, True)  # a restored note is there to be seen
             refresh()
-            self.save()
+            self.groups_changed()
 
         def forever():
             i = sel()

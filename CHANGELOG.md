@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Note groups: right-click a note and choose Group; a translucent tab at the right screen edge opens and closes each group, and a closed group's notes are off the screen until you open it
+- Two styles for that tab, chosen by right-clicking it or on the "This note & app" tab: one small tab with a list, or a tab per group; drag the tab up or down to move it
 - Fixed: English fonts that also have Thai letters (Playpen Sans Thai, the TH and MN fonts and others) were treated as having none; Thai now uses the same font, and Text & Thai says the Thai font and Size % are not used
 - Removing a note with no header, no text and no picture of yours no longer asks, and does not put it in Trash
 - Optional "DeskNote" entry, with a pinned-note icon, in the right-click New menu (turn it on in Backup & startup); the note appears where you clicked
