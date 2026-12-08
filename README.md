@@ -26,6 +26,7 @@ python -m pip install pillow
 - Links and folder paths (Ctrl+click in view mode)
 - Themes and picture backgrounds
 - Note groups, opened and closed from a translucent tab at the right screen edge (one tab with a list, or a tab per group)
+- Wallpaper maker: a desktop picture with up to 18 named cards to sort notes on, saved as a PNG that you set as the Windows background yourself (needs Pillow)
 - Default English and Thai fonts for new notes
 - Trash (30 days), backup, startup toggle, uninstall
 

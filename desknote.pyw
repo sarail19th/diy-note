@@ -11,6 +11,7 @@ Desktop    : optionally, right-click > New > DeskNote (Backup & startup turns it
 Groups     : right-click a note > Group. A tab at the right screen edge opens and closes each group;
              right-click the tab for more, including its style (one tab, or a tab per group).
 Edit mode  : toolbars appear on the note (Format / Insert / Note). Click ✔ when done.
+Wallpaper  : ⚙ > This note & app > Make wallpaper saves a desktop picture with cards to sort notes on.
 Data is saved automatically (every 3 s) to  ~/.desknote/data.json
 Removed notes go to Trash for 30 days.
 """
@@ -753,6 +754,10 @@ def draw_icon(name, k):
         line(4, 6, 16, 6)
         line(8, 6, 8, 3.5, 12, 3.5, 12, 6)
         line(6, 6, 7, 17, 13, 17, 14, 6)
+    elif name == "wall":
+        rect(2, 3, 18, 17)
+        line(7.3, 3, 7.3, 17)
+        line(12.7, 3, 12.7, 17)
     elif name == "dup":
         rect(3, 3, 13, 14)
         line(13, 6, 17, 6, 17, 17, 7, 17, 7, 14)
@@ -2689,8 +2694,11 @@ class NoteWindow:
                 side="left", padx=(0 if i == 0 else 14, 0))
         d._refreshers.append(lambda: style.set(self.app.edge_style()))
         d.edge_style_var = style
-        section(P, "DeskNote", 8)
-        buttons(9,("Quit DeskNote", "quit", flushed(self.app.quit), "Close all notes. Nothing is deleted"),
+        section(P, "Wallpaper", 8, soft="cards to sort your notes on")
+        buttons(9, ("Make wallpaper", "wall", flushed(lambda: self.app.open_wallpaper(d)),
+                    "A desktop picture with cards, which you set as your background"))
+        section(P, "DeskNote", 10)
+        buttons(11,("Quit DeskNote", "quit", flushed(self.app.quit), "Close all notes. Nothing is deleted"),
                 ("Restart", "restart", flushed(lambda: self.app.restart(d)), "Close DeskNote and open it again"))
 
     def _close_settings(self):
@@ -2699,6 +2707,835 @@ class NoteWindow:
                 flush()  # a size typed just before Done is not lost
             self.settings.destroy()
             self.settings = None
+
+
+# ------------------------------------------------------------------ desktop wallpaper with cards
+# A picture with cards to sort notes on. DeskNote only saves it: the user sets it as the Windows
+# background, and moving a note onto a card records nothing.
+WALL_COLORS = (("Cream", "#f3ead2"), ("Sage", "#bcd3b0"), ("Sky", "#b9d8f2"), ("Pink", "#f2c5ce"),
+               ("Lavender", "#d3c8ee"), ("Sand", "#dcc7a8"), ("Grey", "#c9ced5"), ("Navy", "#243a57"),
+               ("Charcoal", "#2b2e33"))
+WALL_PATTERNS = (("plain", "Plain"), ("gingham", "Gingham"), ("dots", "Dots"), ("stripes", "Stripes"),
+                 ("grid", "Grid"))
+WALL_HEADS = ("#4a90e2", "#5bb56a", "#e8728f", "#f2c230", "#9b7be0", "#e88f3a", "#d9534f", "#8a919b", "#243a57")
+WALL_PALE = ("#ffffff", "#fdf6d8", "#e6f3df", "#e0effb", "#fbe6ea", "#ece6f8", "#fbeadb", "#eef0f2")
+WALL_SIDES = (("left", "on the left"), ("right", "on the right"), ("none", "none"))
+WALL_ICONS = ("1 column of icons", "2 columns of icons", "3 columns of icons", "4 columns of icons")
+WALL_NAMES = {2: ("To do", "Done"), 3: ("To do", "Doing", "Done"), 4: ("To do", "Doing", "Waiting", "Done"),
+              5: ("Ideas", "To do", "Doing", "Waiting", "Done"),
+              6: ("Ideas", "To do", "Doing", "Waiting", "Done", "Later")}
+WALL_MOST = 18  # 6 columns by 3 rows
+WALL_NAME_MAX = 24
+HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def _is_color(v):
+    return isinstance(v, str) and bool(HEX_RE.fullmatch(v))
+
+
+def wall_setup(raw=None):
+    """A complete, valid setup from whatever was saved (also a fresh copy)."""
+    raw = raw if isinstance(raw, dict) else {}
+
+    def one_of(key, allowed, default):
+        v = raw.get(key)
+        return v if isinstance(v, (str, int)) and v in allowed else default
+
+    def per_card(key, ok):
+        m = raw.get(key)
+        if not isinstance(m, dict):
+            return {}
+        return {k: v for k, v in m.items() if k in [str(i) for i in range(WALL_MOST)] and ok(v)}
+    return dict(cols=one_of("cols", range(2, 7), 3), rows=one_of("rows", range(1, 4), 1),
+                names=per_card("names", lambda v: isinstance(v, str)),
+                heads=per_card("heads", _is_color), bodies=per_card("bodies", _is_color),
+                kind=one_of("kind", ("color", "theme"), "color"),
+                color=raw["color"] if _is_color(raw.get("color")) else "#bcd3b0",
+                pattern=one_of("pattern", [k for k, _ in WALL_PATTERNS], "gingham"),
+                theme=one_of("theme", list(THEMES), "daisy"),
+                side=one_of("side", [k for k, _ in WALL_SIDES], "left"), icons=one_of("icons", range(1, 5), 2))
+
+
+def wall_names(s):
+    """Typed names stay with their card; the others follow the usual set for this many cards."""
+    total = s["cols"] * s["rows"]
+    usual = WALL_NAMES[min(total, 6)]
+    return [s["names"].get(str(i), usual[i] if i < len(usual) else "Card %d" % (i + 1)) for i in range(total)]
+
+
+def wall_cards(s, work, u):
+    """[(x, y, w, h)] of the cards in screen pixels. `work` is the screen without the taskbar, `u` the
+    screen scale compared with 150%, which the sizes here were chosen at."""
+    cols, rows = s["cols"], s["rows"]
+    margin, gap, edge = 24 * u, 20 * u, 56 * u  # edge: the group tab does not cover the right-hand card
+    room = (10 + 120 * s["icons"]) * u if s["side"] != "none" else 0
+    left, top, right, bottom = work
+    left += margin + (room if s["side"] == "left" else 0)
+    right -= margin + room if s["side"] == "right" else edge
+    w = (right - left - gap * (cols - 1)) / cols
+    h = (bottom - top - 2 * margin - gap * (rows - 1)) / rows
+    return [(left + (i % cols) * (w + gap), top + margin + (i // cols) * (h + gap), w, h) for i in range(cols * rows)]
+
+
+def mix(a, b, f):
+    return _hex(tuple(x + (y - x) * f for x, y in zip(_rgb(a), _rgb(b))))
+
+
+def wall_look(s):
+    """(pattern or theme name, base color, whether it is a theme)."""
+    if s["kind"] == "theme":
+        return s["theme"], THEMES[s["theme"]]["main"], True
+    return s["pattern"], s["color"], False
+
+
+def _steps(start, stop, step):
+    while start < stop:
+        yield start
+        start += step
+
+
+def wall_background(name, color, size, k):
+    """The patterned background, `size` in pixels; `k` is pixels per design pixel."""
+    import random
+    W, H = size
+    dw, dh = W / k, H / k
+    dark = is_dark(color)
+    soft = (255, 255, 255, 23 if dark else 140)
+    img = Image.new("RGBA", size, color)
+
+    def layer(paint):
+        over = Image.new("RGBA", size, (255, 255, 255, 0))
+        paint(ImageDraw.Draw(over))
+        img.alpha_composite(over)
+
+    def box(*v):
+        return [c * k for c in v]
+
+    if name == "gingham":  # two see-through layers, darker where they cross
+        fill = (255, 255, 255, 15 if dark else 107)
+        layer(lambda d: [d.rectangle(box(0, y, dw, y + 36), fill=fill) for y in _steps(0, dh, 72)])
+        layer(lambda d: [d.rectangle(box(x, 0, x + 36, dh), fill=fill) for x in _steps(0, dw, 72)])
+    elif name in ("dots", "daisy"):
+        step, r = (44, 5) if name == "daisy" else (56, 7)
+
+        def dots(d):
+            for row, y in enumerate(_steps(step / 2, dh + step, step)):
+                for x in _steps(step / 2 + (step / 2 if row % 2 else 0), dw + step, step):
+                    d.ellipse(box(x - r, y - r, x + r, y + r), fill=soft)
+        layer(dots)
+    elif name == "stripes":
+        layer(lambda d: [d.polygon([((x - 18) * k, H), ((x + 18) * k, H), ((x + dh + 18) * k, 0),
+                                    ((x + dh - 18) * k, 0)], fill=soft) for x in _steps(-dh, dw + dh, 72)])
+    elif name == "grid":
+        def grid(d):
+            for x in _steps(24, dw, 48):
+                d.rectangle(box(x, 0, x + 2, dh), fill=soft)
+            for y in _steps(24, dh, 48):
+                d.rectangle(box(0, y, dw, y + 2), fill=soft)
+        layer(grid)
+    elif name == "scallop":  # Pink hearts
+        def stitches(d):
+            fill, width = (255, 240, 242, 204), max(1, int(3 * k))
+            for x in _steps(dw * 0.09, dw, dw * 0.16):
+                for y in _steps(0, dh, 36):
+                    d.line(box(x, y, x, y + 18), fill=fill, width=width)
+            for y in _steps(dh * 0.14, dh, dh * 0.24):
+                for x in _steps(0, dw, 36):
+                    d.line(box(x, y, x + 18, y), fill=fill, width=width)
+
+        def hearts(d):
+            for row, y in enumerate(_steps(60, dh, 150)):
+                for x in _steps(170 if row % 2 else 60, dw, 220):
+                    _heart(d, x * k, y * k, 26 * k, (255, 255, 255, 166))
+        layer(stitches)
+        layer(hearts)
+    elif name == "sky":
+        def stars(d):
+            rnd = random.Random(7)
+            for _ in range(int(dw * dh / 14000)):
+                x, y = rnd.random() * dw, rnd.random() * dh
+                _star(d, x * k, y * k, rnd.choice((16, 24)) * k, (255, 255, 255, 230))
+        layer(stars)
+    return img
+
+
+def wall_text(text, px):
+    """`text` in bold as a mask. Windows draws it: Pillow without raqm would misplace Thai marks."""
+    if not IS_WIN:
+        from PIL import ImageFont
+        font = ImageFont.load_default()
+        box = font.getbbox(text)
+        mask = Image.new("L", (max(1, box[2]), max(1, box[3])), 0)
+        ImageDraw.Draw(mask).text((0, 0), text, fill=255, font=font)
+        return mask
+    W = ctypes.wintypes
+
+    class HEADER(ctypes.Structure):
+        _fields_ = [("size", W.DWORD), ("width", W.LONG), ("height", W.LONG), ("planes", W.WORD),
+                    ("bits", W.WORD), ("compression", W.DWORD), ("image", W.DWORD), ("xppm", W.LONG),
+                    ("yppm", W.LONG), ("used", W.DWORD), ("important", W.DWORD)]
+    gdi = ctypes.WinDLL("gdi32")  # a private copy, so the types set here affect nothing else
+    gdi.CreateCompatibleDC.restype, gdi.CreateCompatibleDC.argtypes = W.HDC, [W.HDC]
+    gdi.CreateFontW.restype = W.HFONT
+    gdi.CreateFontW.argtypes = [ctypes.c_int] * 5 + [W.DWORD] * 8 + [W.LPCWSTR]
+    gdi.SelectObject.restype, gdi.SelectObject.argtypes = W.HGDIOBJ, [W.HDC, W.HGDIOBJ]
+    gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [W.HGDIOBJ], [W.HDC]
+    gdi.GetTextExtentPoint32W.argtypes = [W.HDC, W.LPCWSTR, ctypes.c_int, ctypes.POINTER(W.SIZE)]
+    gdi.CreateDIBSection.restype = W.HBITMAP
+    gdi.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                     W.HANDLE, W.DWORD]
+    gdi.SetTextColor.argtypes = gdi.SetBkColor.argtypes = [W.HDC, W.DWORD]
+    gdi.TextOutW.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, W.LPCWSTR, ctypes.c_int]
+    face = "Leelawadee UI" if THAI_RE.search(text) else "Segoe UI"
+    length = len(text.encode("utf-16-le")) // 2
+    dc = gdi.CreateCompatibleDC(None)
+    font = gdi.CreateFontW(-px, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 4, 0, face)  # 4: smooth grey edges
+    old_font, bitmap, old_bitmap = gdi.SelectObject(dc, font), None, None
+    try:
+        size = W.SIZE()
+        gdi.GetTextExtentPoint32W(dc, text, length, ctypes.byref(size))
+        pad = px // 4
+        width, height = max(1, size.cx + 2 * pad), max(1, size.cy)
+        info = HEADER(ctypes.sizeof(HEADER), width, -height, 1, 32)  # negative height: top row first
+        bits = ctypes.c_void_p()
+        bitmap = gdi.CreateDIBSection(dc, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+        old_bitmap = gdi.SelectObject(dc, bitmap)
+        gdi.SetTextColor(dc, 0xFFFFFF)
+        gdi.SetBkColor(dc, 0)
+        gdi.TextOutW(dc, pad, 0, text, length)
+        gdi.GdiFlush()
+        raw = ctypes.string_at(bits, width * height * 4)
+        return Image.frombytes("RGB", (width, height), raw, "raw", "BGRX").convert("L")
+    finally:
+        if bitmap:
+            gdi.SelectObject(dc, old_bitmap)
+            gdi.DeleteObject(bitmap)
+        gdi.SelectObject(dc, old_font)
+        gdi.DeleteObject(font)
+        gdi.DeleteDC(dc)
+
+
+def fit_text(text, px, smallest, width):
+    """The text mask, made smaller and then cut short until it fits `width`."""
+    mask = wall_text(text, px)
+    while mask.width > width and px > smallest:
+        px -= 1
+        mask = wall_text(text, px)
+    while mask.width > width and len(text) > 1:
+        text = text[:-1]
+        mask = wall_text(text.rstrip() + "…", px)
+    return mask
+
+
+def render_wallpaper(s, size, work, u, out_w):
+    """The wallpaper, `out_w` pixels wide: the screen width when saved, less for the preview."""
+    f = out_w / size[0]
+    out = (out_w, max(1, round(size[1] * f)))
+    px = f * 2  # drawn twice as large, then reduced, for smooth edges
+    k = u * px
+    name, color, themed = wall_look(s)
+    img = wall_background(name, color, (out[0] * 2, out[1] * 2), k)
+    paper = THEMES[name]["paper"] if themed else mix(color, "#ffffff", 0.09 if is_dark(color) else 0.8)
+    auto = mix(color, "#ffffff", 0.22) if is_dark(color) else mix(color, "#000000", 0.05)
+    alpha = int(255 * (0.96 if themed else 0.88))
+    cards = wall_cards(s, work, u)
+    for i, (x, y, w, h) in enumerate(cards):
+        x0, y0, x1, y1 = [round(v * px) for v in (x, y, x + w, y + h)]
+        card = Image.new("RGBA", (max(2, x1 - x0), max(2, y1 - y0)), (0, 0, 0, 0))
+        d = ImageDraw.Draw(card)
+        body = s["bodies"].get(str(i), paper)
+        edges = (0, 0, card.width - 1, card.height - 1)
+        if themed and name in ("daisy", "scallop", "sky"):
+            _scallop_rect(d, edges, max(2, int(14 * k)), body)
+        else:
+            d.rounded_rectangle(edges, radius=int(18 * k), fill=body, outline=mix(color, "#000000", 0.2),
+                                width=max(1, round(2 * k)))
+        card.putalpha(card.getchannel("A").point(lambda v: v * alpha // 255))
+        img.alpha_composite(card, (x0, y0))
+        d = ImageDraw.Draw(img)
+        own = s["heads"].get(str(i))
+        band = own or auto
+        d.rounded_rectangle((x0 + 18 * k, y0 + 16 * k, x1 - 18 * k, y0 + 70 * k), radius=int(27 * k), fill=band)
+        mid = y0 + 43 * k
+        if themed and name == "daisy":
+            _daisy(d, x0 + 14 * k, y0 + 14 * k, 46 * k)
+            _daisy(d, x1 - 14 * k, y1 - 14 * k, 46 * k)
+        elif themed and name == "gingham":
+            for cx in (x0 + 4 * k, x1 - 4 * k):
+                for cy in (y0 + 4 * k, y1 - 4 * k):
+                    _daisy(d, cx, cy, 34 * k)
+        elif themed:
+            for cx in (x0 + 32 * k, x1 - 32 * k):
+                if name == "scallop":
+                    _heart(d, cx, mid, 20 * k, "#ffffff" if own else "#ee9ca6")
+                else:
+                    _star(d, cx, mid, 24 * k, "#ffffff" if own or is_dark(band) else mix(color, "#000000", 0.25))
+    for i, text in enumerate(wall_names(s)):  # drawn large too: small text is spaced unevenly
+        if not text.strip():
+            continue
+        x, y, w, _ = cards[i]
+        band = s["heads"].get(str(i), auto)
+        mask = fit_text(text.strip(), max(12, round(30 * k)), max(10, round(14 * k)),
+                        max(20, int((w - 100 * u) * px)))
+        left = int((x + w / 2) * px - mask.width / 2)
+        top = int((y + 43 * u) * px - mask.height / 2)
+        img.paste(_rgb("#ffffff" if is_dark(band) else "#2b2b2b") + (255,),
+                  (left, top, left + mask.width, top + mask.height), mask)
+    return img.resize(out, Image.LANCZOS).convert("RGB")
+
+
+def wall_thumb(name, color, w, h, faded):
+    img = wall_background(name, color, (w * 2, h * 2), w * 2 * 0.4 / 120).resize((w, h), Image.LANCZOS)
+    img = img.convert("RGB")
+    return Image.blend(img, Image.new("RGB", (w, h), "white"), 0.65) if faded else img
+
+
+class WallpaperWindow:
+    """Make wallpaper: choices on the left, preview and card names on the right."""
+
+    def __init__(self, app):
+        self.app = app
+        self.store = app.store.data.get("wallpaper")
+        if not isinstance(self.store, dict):
+            self.store = app.store.data["wallpaper"] = {}
+        if not isinstance(self.store.get("setups"), dict):
+            self.store["setups"] = {}
+        self.setups = self.store["setups"]
+        self.setup = wall_setup(self.store.get("last"))
+        self.current = self.store.get("current") if self.store.get("current") in self.setups else ""
+        self.typing = None   # card whose name has the cursor
+        self.picking = None  # card whose colours are open
+        self.picker = self.ask_win = self._job = None
+        d = self.win = tk.Toplevel(app.root)
+        d.withdraw()
+        d.title("Make wallpaper")
+        d.attributes("-topmost", True)
+        d.resizable(False, False)
+        d.configure(bg="white")
+        d.protocol("WM_DELETE_WINDOW", self.close)
+        dialog_styles(d)
+        self.k = k = scale_of(d)
+        sw, sh = d.winfo_screenwidth(), d.winfo_screenheight()
+        self.size, self.work, self.u = (sw, sh), app.edge.work_area(), k / 1.5
+        self.pw = max(320, min(int(620 * k), sw - int(390 * k), int((sh - 330 * k) * sw / sh)))
+        self.ph = round(sh * self.pw / sw)
+
+        foot = ttk.Frame(d, style="Foot.TFrame", padding=(10, 7))
+        foot.pack(side="bottom", fill="x")
+        ttk.Label(foot, text="✓ Your choices are kept for next time", style="Saved.TLabel").pack(side="left")
+        ttk.Button(foot, text="Close", command=self.close).pack(side="right")
+        self.save_button = ttk.Button(foot, text="Save picture", image=pic(d, "disk"), compound="left",
+                                      command=self.save_picture, default="active")
+        self.save_button.pack(side="right", padx=6)
+        self.left = left = ttk.Frame(d, style="W.TFrame", padding=(0, 0, 0, 6))
+        left.pack(side="left", fill="y", anchor="n")
+        left.columnconfigure(0, weight=1)
+        right = ttk.Frame(d, style="W.TFrame", padding=(6, 8, 10, 6))
+        right.pack(side="left", fill="both", anchor="n")
+        right.columnconfigure(0, weight=1)
+        self._build_left(left)
+        self._build_right(right)
+        shown, self.setup = self.setup, wall_setup(dict(self.setup, cols=6, rows=3))
+        self.rebuild_names()  # once with eighteen cards, to keep that much room
+        d.update_idletasks()
+        self.right.rowconfigure(3, minsize=self.names_frame.winfo_reqheight())
+        self.setup = shown
+        self.rebuild_names()
+        self.refresh()
+        self.draw_preview()
+        d.update_idletasks()
+        x = max(0, (sw - d.winfo_reqwidth()) // 2)
+        y = max(0, (self.work[3] - d.winfo_reqheight() - int(40 * k)) // 2)
+        d.geometry("+%d+%d" % (x, y))
+        d.deiconify()
+
+    # ---- building
+    def _segment(self, parent, values, key):
+        """A row of number buttons for setup[key]."""
+        f = tk.Frame(parent, bg="white")
+        buttons = []
+        for v in values:
+            b = tk.Label(f, text=str(v), width=3, pady=2, cursor="hand2", takefocus=True, font=(UI, 10),
+                         highlightthickness=1, highlightcolor="#ffb000")
+            b.pack(side="left", padx=(0, 4))
+            for ev in ("<Button-1>", "<Return>", "<space>"):
+                b.bind(ev, lambda e, v=v: self.set_layout(key, v))
+            buttons.append((v, b))
+        self.segments[key] = buttons
+        return f
+
+    def _swatch(self, parent, color, command, side=22):
+        c = tk.Canvas(parent, width=int(side * self.k), height=int(side * self.k), highlightthickness=1,
+                      highlightbackground="white", highlightcolor="#ffb000", bd=0, bg="white",
+                      cursor="hand2", takefocus=True)
+        c.color = color
+        for ev in ("<Button-1>", "<Return>", "<space>"):
+            c.bind(ev, lambda e: command())
+        return c
+
+    def _paint_swatch(self, c, on, faded=False):
+        w, h = int(c.cget("width")), int(c.cget("height"))
+        c.delete("all")
+        edge = max(2, int(2 * self.k))
+        if on:
+            c.create_rectangle(1, 1, w + 1, h + 1, outline=BLUE, width=edge + 1)
+        inset = edge + 1 if on else 1
+        c.create_rectangle(1 + inset, 1 + inset, w + 1 - inset, h + 1 - inset,
+                           fill=mix(c.color, "#ffffff", 0.65) if faded else c.color,
+                           outline="#c9cdd3" if faded else "#8b9099")
+
+    def _thumb(self, parent, label, command):
+        b = tk.Label(parent, text=label, compound="top", bg="white", cursor="hand2", takefocus=True,
+                     font=(UI, 8), highlightthickness=2, highlightbackground="white", highlightcolor="#ffb000")
+        for ev in ("<Button-1>", "<Return>", "<space>"):
+            b.bind(ev, lambda e: command())
+        return b
+
+    def _build_left(self, P):
+        d, k = self.win, self.k
+        pad = dict(column=0, padx=10, pady=2, sticky="w")
+        self.segments = {}
+        section(P, "My setups", 0)
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=1, **pad)
+        self.setup_box = ttk.Combobox(f, state="readonly", width=17)
+        self.setup_box.pack(side="left")
+        self.setup_box.bind("<<ComboboxSelected>>", lambda e: self.use_setup(self.setup_box.get()))
+        self.saveas_button = ttk.Button(f, text="Save as", width=8, command=self.save_as)
+        self.saveas_button.pack(side="left", padx=4)
+        self.delete_button = ttk.Button(f, text="Delete", width=7, command=self.delete_setup)
+        self.delete_button.pack(side="left")
+        self.setup_state = ttk.Label(P, style="Soft.W.TLabel")
+        self.setup_state.grid(row=2, **pad)
+
+        section(P, "Cards", 3)
+        for row, label, values, key in ((4, "Columns", range(2, 7), "cols"), (5, "Rows", range(1, 4), "rows")):
+            f = ttk.Frame(P, style="W.TFrame")
+            f.grid(row=row, **pad)
+            ttk.Label(f, text=label, width=9, style="W.TLabel").pack(side="left")
+            self._segment(f, values, key).pack(side="left")
+            if key == "rows":
+                self.total = ttk.Label(f, style="Soft.W.TLabel")
+                self.total.pack(side="left", padx=4)
+
+        section(P, "Background", 6, "(pick one)")
+        self.kind = tk.StringVar(master=d, value=self.setup["kind"])
+        radio = dict(variable=self.kind, style="W.TRadiobutton", command=lambda: self.set("kind", self.kind.get()))
+        ttk.Radiobutton(P, text="Colour and pattern", value="color", **radio).grid(row=7, **pad)
+        indent = dict(column=0, padx=(28, 10), pady=1, sticky="w")
+        f = tk.Frame(P, bg="white")
+        f.grid(row=8, **indent)
+        self.color_swatches = []
+        for i, (label, color) in enumerate(WALL_COLORS):
+            c = self._swatch(f, color, lambda color=color: self.pick_color(color))
+            c.grid(row=0, column=i, padx=0)
+            Tip(c, label)
+            self.color_swatches.append(c)
+        f = tk.Frame(P, bg="white")
+        f.grid(row=9, **indent)
+        self.own_swatch = self._swatch(f, "#7fb8a4", self.pick_own_color)
+        self.own_swatch.pack(side="left")
+        self.own_button = ttk.Button(f, text="Own colour", command=self.pick_own_color)
+        self.own_button.pack(side="left", padx=4)
+        f = tk.Frame(P, bg="white")
+        f.grid(row=10, **indent)
+        self.pattern_buttons = []
+        for key, label in WALL_PATTERNS:
+            b = self._thumb(f, label, lambda key=key: self.pick_look("color", "pattern", key))
+            b.pack(side="left")
+            self.pattern_buttons.append((key, b))
+        ttk.Radiobutton(P, text="Theme", value="theme", **radio).grid(row=11, **pad)
+        f = tk.Frame(P, bg="white")
+        f.grid(row=12, **indent)
+        self.theme_buttons = []
+        for key, t in THEMES.items():
+            b = self._thumb(f, t["label"].replace(" ", "\n", 1), lambda key=key: self.pick_look("theme", "theme", key))
+            b.pack(side="left", padx=1)
+            self.theme_buttons.append((key, b))
+
+        section(P, "Room for desktop icons", 13)
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=14, **pad)
+        self.side_box = ttk.Combobox(f, state="readonly", width=12, values=[v for _, v in WALL_SIDES])
+        self.side_box.pack(side="left")
+        self.side_box.bind("<<ComboboxSelected>>",
+                           lambda e: self.set("side", WALL_SIDES[self.side_box.current()][0]))
+        self.icons_box = ttk.Combobox(f, state="readonly", width=18, values=WALL_ICONS)
+        self.icons_box.pack(side="left", padx=6)
+        self.icons_box.bind("<<ComboboxSelected>>", lambda e: self.set("icons", self.icons_box.current() + 1))
+        ttk.Label(P, text="Room is always left for the taskbar and, on the\nright, for the group tab.",
+                  style="Soft.W.TLabel", justify="left").grid(row=15, **pad)
+        self._thumbs = {}
+        self._thumb_size = (int(46 * k), int(34 * k))
+
+    def _build_right(self, P):
+        self.canvas = tk.Canvas(P, width=self.pw, height=self.ph, highlightthickness=1,
+                                highlightbackground="#8b9099", bd=0)
+        self.canvas.grid(row=0, column=0, sticky="w")
+        self.fit = ttk.Label(P, style="Soft.W.TLabel", wraplength=self.pw, justify="left")
+        self.fit.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        f = ttk.Frame(P, style="W.TFrame")
+        f.grid(row=2, column=0, sticky="ew", pady=(6, 2))
+        top = ttk.Frame(f, style="W.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, text="Names and colours", style="Head.W.TLabel").pack(side="left")
+        ttk.Label(top, text="  the numbers are a guide, not part of the picture",
+                  style="Soft.W.TLabel").pack(side="left")
+        ttk.Separator(f, style="W.TSeparator").pack(fill="x")
+        self.names_frame = tk.Frame(P, bg="white")
+        self.names_frame.grid(row=3, column=0, sticky="new")
+        for c in range(3):
+            self.names_frame.columnconfigure(c, weight=1, uniform="name")
+        # the window keeps one size: two lines under the preview (and room for the most names, below)
+        probe = ttk.Label(P, text="x\nx", style="Soft.W.TLabel")
+        P.rowconfigure(1, minsize=probe.winfo_reqheight() + 3)  # 3: the space above the line
+        probe.destroy()
+        self.right = P
+
+    def rebuild_names(self):
+        for w in self.names_frame.winfo_children():
+            w.destroy()
+        self.typing = None
+        self.chips, self.entries = [], []
+        k = self.k
+        for i, name in enumerate(wall_names(self.setup)):
+            cell = tk.Frame(self.names_frame, bg="white")
+            cell.grid(row=i // 3, column=i % 3, sticky="ew", padx=(0, 8), pady=2)
+            tk.Label(cell, text=str(i + 1), width=2, bg="#2b2e33", fg="white",
+                     font=(UI, 8, "bold")).pack(side="left")
+            chip = tk.Canvas(cell, width=int(30 * k), height=int(20 * k), highlightthickness=1,
+                             highlightcolor="#ffb000", bd=0, bg="white", cursor="hand2", takefocus=True)
+            chip.pack(side="left", padx=4)
+            for ev in ("<Button-1>", "<Return>", "<space>"):
+                chip.bind(ev, lambda e, i=i: self.open_picker(i))
+            Tip(chip, "Header and background colour of card %d" % (i + 1))
+            var = tk.StringVar(master=cell, value=name)
+            entry = ttk.Entry(cell, textvariable=var, width=10)
+            entry.pack(side="left", fill="x", expand=True)
+            entry.var = var
+            var.trace_add("write", lambda *a, i=i, var=var: self.typed(i, var))
+            entry.bind("<FocusIn>", lambda e, i=i: self.cursor_on(i))
+            entry.bind("<FocusOut>", lambda e: self.cursor_on(None))
+            self.chips.append(chip)
+            self.entries.append(entry)
+
+    # ---- showing what is chosen
+    def keep(self):
+        """Remember the choices (saved with the notes) and say if a saved setup has changed."""
+        self.store["last"] = wall_setup(self.setup)
+        self.store["current"] = self.current
+        changed = self.current and wall_setup(self.setups[self.current]) != wall_setup(self.setup)
+        self.setup_state.config(text="Changed. Use Save as to keep it." if changed
+                                else "Your last choices are remembered.")
+
+    def refresh(self):
+        s = self.setup
+        self.setup_box.config(values=list(self.setups))
+        self.setup_box.set(self.current or ("Choose a saved setup" if self.setups else "Nothing saved yet"))
+        self.delete_button.state(["!disabled" if self.current else "disabled"])
+        for key, buttons in self.segments.items():
+            for v, b in buttons:
+                on = s[key] == v
+                b.config(bg=BLUE if on else "#f7f8fa", fg="white" if on else "#222222",
+                         highlightbackground=BLUE if on else "#aab0ba")
+        self.total.config(text="= %d cards" % (s["cols"] * s["rows"]))
+        self.kind.set(s["kind"])
+        plain, themed = s["kind"] == "color", s["kind"] == "theme"
+        presets = [c for _, c in WALL_COLORS]
+        for c in self.color_swatches:
+            self._paint_swatch(c, plain and s["color"] == c.color, themed)
+        if s["color"] not in presets:
+            self.own_swatch.color = s["color"]
+        self._paint_swatch(self.own_swatch, plain and s["color"] not in presets, themed)
+        self.own_button.state(["disabled" if themed else "!disabled"])
+        tw, th = self._thumb_size
+        for buttons, name_of, faded, chosen in (
+                (self.pattern_buttons, lambda key: s["color"], themed, s["pattern"] if plain else None),
+                (self.theme_buttons, lambda key: THEMES[key]["main"], plain, s["theme"] if themed else None)):
+            for key, b in buttons:
+                group = "p" if buttons is self.pattern_buttons else "t"
+                tag = (group, key, name_of(key), faded)
+                if tag not in self._thumbs:
+                    self._thumbs[tag] = ImageTk.PhotoImage(wall_thumb(key, name_of(key), tw, th, faded),
+                                                           master=self.win)
+                b.config(image=self._thumbs[tag], fg="#a8adb5" if faded else "#222222",
+                         highlightbackground=BLUE if key == chosen else "white")
+        self.side_box.current([key for key, _ in WALL_SIDES].index(s["side"]))
+        self.icons_box.current(s["icons"] - 1)
+        self.icons_box.state(["disabled" if s["side"] == "none" else "!disabled"])
+        self.paint_chips()
+        self.show_fit()
+        self.keep()
+
+    def paint_chips(self):
+        for i, c in enumerate(self.chips):
+            w, h = int(c.cget("width")), int(c.cget("height"))
+            head, body = self.setup["heads"].get(str(i)), self.setup["bodies"].get(str(i))
+            c.delete("all")
+            if head or body:  # top of the square = header, bottom = card
+                c.create_rectangle(1, 1, w, h // 2, fill=head or "#e4e7ec", outline="")
+                c.create_rectangle(1, h // 2, w, h, fill=body or "white", outline="")
+            else:
+                c.create_text(w // 2 + 1, h // 2 + 1, text="Auto", font=(UI, 7), fill="#222222")
+            c.create_rectangle(1, 1, w, h, outline="#8b9099")
+            c.config(highlightbackground="#ffb000" if self.picking == i else "white")
+
+    def show_fit(self):
+        cards, u = wall_cards(self.setup, self.work, self.u), self.u
+        _, _, w, h = cards[0]
+        note = new_note_data()
+        nw, nh = note["w"], note["h"]
+        aw, ah = w - 20 * u, h - 90 * u  # inside the card, below its header
+        room = max(0, int(aw // nw)) * max(0, int((ah + 10) // (nh + 10)))
+        text = "Each card is %d × %d px on your %d × %d screen. " % (round(w), round(h), *self.size)
+        if room:
+            text += "Room for %d normal note%s (%d × %d) in each card." % (room, "s" if room > 1 else "", nw, nh)
+        else:
+            text += "A normal note (%d × %d) does not fit: you would make notes about %d × %d." % (
+                nw, nh, max(0, int(min(aw, nw)) // 10 * 10), max(0, int(min(ah, nh)) // 10 * 10))
+        self.fit.config(text=text, foreground="#5f6368" if room else "#9a5200")
+
+    def preview_soon(self):
+        if self._job:
+            self.win.after_cancel(self._job)
+        self._job = self.win.after(120, self.draw_preview)
+
+    def draw_preview(self):
+        self._job = None
+        img = render_wallpaper(self.setup, self.size, self.work, self.u, self.pw)
+        self._preview = ImageTk.PhotoImage(img, master=self.win)
+        self.canvas.delete("all")
+        self.canvas.create_image(1, 1, image=self._preview, anchor="nw")
+        self.draw_guides()
+
+    def draw_guides(self):
+        """A number on every card and a frame round the one being changed. Never in the saved picture."""
+        c, f = self.canvas, self.pw / self.size[0]
+        c.delete("guide")
+        active = self.typing if self.typing is not None else self.picking
+        d = max(14, int(42 * self.u * f))
+        for i, (x, y, w, h) in enumerate(wall_cards(self.setup, self.work, self.u)):
+            if i == active:
+                c.create_rectangle(x * f - 2, y * f - 2, (x + w) * f + 4, (y + h) * f + 4, outline="#e8590c",
+                                   width=max(3, int(3 * self.k)), tags="guide")
+            # in the header, or under it on narrow cards where it would cover the name
+            left, top = (x + 22 * self.u) * f, (y + (22 if w >= 300 * self.u else 80) * self.u) * f
+            c.create_oval(left, top, left + d, top + d, fill="#e8590c" if i == active else "#2b2e33",
+                          outline="white", width=2, tags="guide")
+            c.create_text(left + d / 2 + 1, top + d / 2, text=str(i + 1), fill="white",
+                          font=(UI, -max(9, int(d * 0.55)), "bold"), tags="guide")
+
+    # ---- changing
+    def changed(self):
+        self.refresh()
+        self.preview_soon()
+
+    def set(self, key, value):
+        self.setup[key] = value
+        self.changed()
+
+    def set_layout(self, key, value):
+        if self.setup[key] != value:
+            self.close_picker()
+            self.setup[key] = value
+            self.rebuild_names()
+            self.changed()
+
+    def pick_look(self, kind, key, value):
+        if self.setup["kind"] == kind:  # the other group is greyed out until its button is chosen
+            self.set(key, value)
+
+    def pick_color(self, color):
+        self.pick_look("color", "color", color)
+
+    def pick_own_color(self):
+        if self.setup["kind"] != "color":
+            return
+        got = colorchooser.askcolor(parent=self.win, color=self.setup["color"])[1]
+        if got:
+            self.set("color", got)
+
+    def typed(self, i, var):
+        text = var.get()
+        if len(text) > WALL_NAME_MAX:
+            text = text[:WALL_NAME_MAX]
+            var.set(text)  # does not call this again: Tk is still inside the call for this change
+        self.setup["names"][str(i)] = text
+        self.keep()
+        self.preview_soon()
+
+    def cursor_on(self, i):
+        self.typing = i
+        self.draw_guides()
+
+    # ---- colours of one card
+    def open_picker(self, i):
+        if self.picking == i:
+            self.close_picker()
+            return
+        self.close_picker()
+        self.picking, self.typing = i, None
+        p = self.picker = tk.Toplevel(self.win)
+        p.withdraw()
+        p.title("Colours of card %d" % (i + 1))
+        p.attributes("-topmost", True)
+        p.transient(self.win)
+        p.resizable(False, False)
+        p.configure(bg="white")
+        p.protocol("WM_DELETE_WINDOW", self.close_picker)
+        p.bind("<Escape>", lambda e: self.close_picker())
+        self.fill_picker()
+        self.paint_chips()
+        self.draw_guides()
+        p.update_idletasks()  # over the choices on the left, so the preview stays in view
+        x = self.left.winfo_rootx() + int(8 * self.k)
+        y = self.chips[i].winfo_rooty() - p.winfo_reqheight() // 2
+        keep_on_screen(p, x, y)
+        p.deiconify()
+
+    def fill_picker(self):
+        p, i, k = self.picker, self.picking, str(self.picking)
+        for w in p.winfo_children():
+            w.destroy()
+        p.swatches = {}
+        for part, key, colors in (("Header", "heads", WALL_HEADS), ("Background", "bodies", WALL_PALE)):
+            now = self.setup[key].get(k)
+            ttk.Label(p, text="%s of card %d" % (part, i + 1), style="Head.W.TLabel").pack(
+                anchor="w", padx=10, pady=(8, 2))
+            f = tk.Frame(p, bg="white")
+            f.pack(anchor="w", padx=10)
+            auto = ttk.Button(f, text="Auto ✓" if not now else "Auto", width=7,
+                              command=lambda key=key: self.set_card(key, None))
+            auto.pack(side="left", padx=(0, 4))
+            p.swatches[key] = []
+            for color in colors:
+                c = self._swatch(f, color, lambda key=key, color=color: self.set_card(key, color))
+                c.pack(side="left")
+                self._paint_swatch(c, now == color)
+                p.swatches[key].append(c)
+            own = self._swatch(f, now if now and now not in colors else "#7fb8a4", lambda: None)
+            self._paint_swatch(own, bool(now) and now not in colors)
+            own.pack(side="left", padx=(6, 0))
+            ttk.Button(f, text="Own", width=5, command=lambda key=key: self.own_card_color(key)).pack(side="left")
+            for ev in ("<Button-1>", "<Return>", "<space>"):
+                own.bind(ev, lambda e, key=key: self.own_card_color(key))
+        f = tk.Frame(p, bg="white")
+        f.pack(fill="x", padx=10, pady=8)
+        p.same_button = ttk.Button(f, text="Same for all cards", command=self.same_for_all)
+        p.same_button.pack(side="left")
+        ttk.Button(f, text="Done", command=self.close_picker).pack(side="right")
+
+    def set_card(self, key, color):
+        if color:
+            self.setup[key][str(self.picking)] = color
+        else:
+            self.setup[key].pop(str(self.picking), None)
+        self.fill_picker()
+        self.changed()
+
+    def own_card_color(self, key):
+        got = colorchooser.askcolor(parent=self.picker, color=self.setup[key].get(str(self.picking), "#7fb8a4"))[1]
+        if got and self.picker:
+            self.set_card(key, got)
+
+    def same_for_all(self):
+        for key in ("heads", "bodies"):
+            color = self.setup[key].get(str(self.picking))
+            self.setup[key] = {str(i): color for i in range(WALL_MOST)} if color else {}
+        self.changed()
+
+    def close_picker(self):
+        if self.picker:
+            self.picker.destroy()
+            self.picker = self.picking = None
+            self.paint_chips()
+            self.draw_guides()
+
+    # ---- my setups
+    def use_setup(self, name):
+        if name not in self.setups:
+            return
+        self.close_picker()
+        self.current, self.setup = name, wall_setup(self.setups[name])
+        self.rebuild_names()
+        self.changed()
+        self.win.focus_set()
+
+    def save_as(self):
+        if self.ask_win and self.ask_win.winfo_exists():
+            self.ask_win.destroy()
+        self.close_picker()
+        d = self.ask_win = tk.Toplevel(self.win)
+        d.title("Save this setup")
+        d.attributes("-topmost", True)
+        d.transient(self.win)
+        d.resizable(False, False)
+        ttk.Label(d, text="Setup name, for example Work week").pack(anchor="w", padx=14, pady=(12, 2))
+        var = d.var = tk.StringVar(master=d, value=self.current)
+        var.trace_add("write", lambda *a: len(var.get()) > 30 and var.set(var.get()[:30]))
+        entry = ttk.Entry(d, textvariable=var, width=32, font=(UI, 11))
+        entry.pack(padx=14)
+
+        def ok(_=None):
+            name = var.get().strip()
+            if not name:
+                return
+            if name in self.setups and not messagebox.askyesno(
+                    "Replace setup?", "Replace the saved setup “%s” with what is on screen?" % name,
+                    parent=d):
+                return
+            d.destroy()
+            self.setups[name] = wall_setup(self.setup)
+            self.current = name
+            self.refresh()
+        bt = ttk.Frame(d)
+        bt.pack(anchor="e", padx=11, pady=10)
+        ttk.Button(bt, text="Save", command=ok, default="active").pack(side="left", padx=3)
+        ttk.Button(bt, text="Cancel", command=d.destroy).pack(side="left", padx=3)
+        d.bind("<Return>", ok)
+        d.bind("<Escape>", lambda e: d.destroy())
+        d.ok = ok
+        keep_on_screen(d, self.saveas_button.winfo_rootx(), self.saveas_button.winfo_rooty() + int(30 * self.k))
+        entry.focus_force()
+        entry.select_range(0, "end")
+
+    def delete_setup(self):
+        name = self.current
+        if name and messagebox.askyesno("Delete setup?", "Delete the saved setup “%s”?\n\n"
+                                        "What is on screen stays." % name, parent=self.win,
+                                        icon="warning", default="no"):
+            self.setups.pop(name, None)
+            self.current = ""
+            self.refresh()
+
+    # ---- the picture
+    def save_picture(self):
+        folder = self.store.get("folder")
+        if not (isinstance(folder, str) and os.path.isdir(folder)):
+            folder = os.path.join(os.path.expanduser("~"), "Pictures")
+        name = "DeskNote wallpaper"
+        if self.current:
+            name += " - " + re.sub(r'[\\/:*?"<>|]', "-", self.current)
+        path = filedialog.asksaveasfilename(
+            parent=self.win, title="Save wallpaper", initialfile=name + ".png", defaultextension=".png",
+            initialdir=folder if os.path.isdir(folder) else None, filetypes=[("PNG picture", "*.png")])
+        if not path:
+            return
+        try:
+            render_wallpaper(self.setup, self.size, self.work, self.u, self.size[0]).save(path, "PNG")
+        except Exception as ex:
+            messagebox.showerror("DeskNote", "Could not save the picture:\n%s" % ex, parent=self.win)
+            return
+        self.store["folder"] = os.path.dirname(path)
+        messagebox.showinfo("DeskNote", "Wallpaper saved:\n%s\n\nTo use it, right-click that picture and choose "
+                            "“Set as desktop background”. DeskNote does not change your Windows "
+                            "background itself." % os.path.normpath(path), parent=self.win)
+
+    def close(self):
+        if self._job:
+            self.win.after_cancel(self._job)
+        self.win.destroy()
+        self.app.wall = None
 
 
 # ------------------------------------------------------------------ edge tab for note groups
@@ -3030,6 +3867,7 @@ class App:
         self.notes = []
         self.trash_win = None
         self.name_win = None
+        self.wall = None  # the Make wallpaper window
         self.edge = EdgeBar(self)
         for n in list(self.store.data["notes"]):
             n.setdefault("font", UI)
@@ -3282,6 +4120,16 @@ class App:
             self.new_note()
         self.edge.refresh()
         self.save()
+
+    def open_wallpaper(self, parent=None):
+        if not HAVE_PIL:
+            messagebox.showinfo("DeskNote", "The wallpaper needs Pillow. Open Command Prompt and run:\n\n"
+                                "    pip install pillow\n\nthen restart DeskNote.", parent=parent)
+        elif self.wall and self.wall.win.winfo_exists():
+            self.wall.win.deiconify()
+            self.wall.win.lift()
+        else:
+            self.wall = WallpaperWindow(self)
 
     def save(self, manual=False):
         for w in self.notes:

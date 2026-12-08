@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make wallpaper ("This note & app" tab): a desktop picture with cards to sort notes on. Choose 2 to 6 columns and 1 to 3 rows, name each card (Thai works), give a card its own header and background colour, pick a colour and pattern or one of the four themes, and leave room for desktop icons; save setups under your own names. Save picture writes a PNG at screen size, which you set as your background; DeskNote does not change it
 - Note groups: right-click a note and choose Group; a translucent tab at the right screen edge opens and closes each group, and a closed group's notes are off the screen until you open it
 - Two styles for that tab, chosen by right-clicking it or on the "This note & app" tab: one small tab with a list, or a tab per group; drag the tab up or down to move it
 - Fixed: English fonts that also have Thai letters (Playpen Sans Thai, the TH and MN fonts and others) were treated as having none; Thai now uses the same font, and Text & Thai says the Thai font and Size % are not used
