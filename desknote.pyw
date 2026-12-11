@@ -16,6 +16,7 @@ Data is saved automatically (every 3 s) to  ~/.desknote/data.json
 Removed notes go to Trash for 30 days.
 """
 import copy
+import contextlib
 import ctypes
 import ctypes.wintypes
 import json
@@ -76,6 +77,33 @@ UI = "TkDefaultFont"
 
 
 # ------------------------------------------------------------------ helpers
+BULLETS = ("•", "◦", "▪")  # one shape per level
+# a line of a list: indent, then a bullet, a tick box, a number or a letter, then the words
+LIST_RE = re.compile(r"^([ \t]*)(?:([•◦▪])|([☐☑])|([0-9]{1,3})([.)])|([a-z])([.)])) (.*)$")
+
+
+def list_level(indent):
+    return len(indent.expandtabs(4)) // 4
+
+
+def list_item(line):
+    """What a list line is made of, or None for ordinary writing. start..end is the mark, space included."""
+    m = LIST_RE.match(line)
+    if not m:
+        return None
+    level = list_level(m.group(1))
+    if m.group(6) and not level:
+        return None  # "a. " at the margin is ordinary writing
+    kind = "bullet" if m.group(2) else "check" if m.group(3) else "num"
+    n = int(m.group(4)) if m.group(4) else ord(m.group(6)) - 96 if m.group(6) else 0
+    return {"level": level, "kind": kind, "n": n, "letter": bool(m.group(6)),
+            "suffix": m.group(5) or m.group(7) or "", "start": len(m.group(1)), "end": m.start(8)}
+
+
+def number_mark(n, letter, suffix):
+    return (chr(97 + (n - 1) % 26) if letter else str(n)) + suffix + " "
+
+
 def _rgb(c):
     return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
 
@@ -815,6 +843,32 @@ def draw_icon(name, k):
     return out
 
 
+def pen_picture(wd, color):
+    """The edit pen as a right hand holds it, tip down to the left: ✎ turned left to right.
+    None without Pillow or the symbol font; the button then shows the plain ✎."""
+    if not HAVE_PIL:
+        return None
+    try:
+        from PIL import ImageFont
+        px = round(12 * wd.winfo_fpixels("1i") / 72) * 4  # drawn large, then shrunk: smooth thin lines
+        try:
+            font = ImageFont.truetype("msgothic.ttc", px)  # the pencil Windows shows for ✎ in a label
+        except OSError:
+            font = ImageFont.truetype("seguisym.ttf", px)
+        label = tkfont.Font(root=wd, font=(UI, 12, "bold"))  # the same room as the ✎ text takes
+        w, h = label.measure("✎"), label.metrics("linespace")
+        box = font.getbbox("✎")
+        ink = Image.new("L", (w * 4, h * 4), 0)
+        at = ((w * 4 - box[2] - box[0]) // 2, (h * 4 - box[3] - box[1]) // 2)
+        ImageDraw.Draw(ink).text(at, "✎", font=font, fill=255, stroke_width=1, stroke_fill=255)  # as bold as the label
+        ink = ink.resize((w, h), Image.Resampling.LANCZOS)
+        pen = Image.new("RGBA", (w, h), color)
+        pen.putalpha(ink.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+        return ImageTk.PhotoImage(pen, master=wd)
+    except Exception:
+        return None
+
+
 def scale_of(wd):
     return max(1.0, wd.winfo_fpixels("1i") / 96.0)
 
@@ -974,6 +1028,12 @@ class NoteWindow:
         self._pil = None
         self._pil_path = None
         self.photo = None
+        self.pen = None
+        self.starts = {}  # text marks on the first number of each list level, with that number
+        self.nlines = 1
+        self.list_job = None
+        self.undoing = False
+        self.hang_tags = set()
         n.setdefault("thai_scale", 1.2)
         n.setdefault("thai_font", "")
         n.setdefault("bg", default_bg())
@@ -1095,7 +1155,10 @@ class NoteWindow:
         t.bind("<Shift-Tab>", lambda e: self.indent(True))
         t.bind("<ISO_Left_Tab>", lambda e: self.indent(True))
         t.bind("<Return>", self.on_return)
-        t.bind("<KeyRelease-space>", self.on_space)
+        t.bind("<space>", self.on_space)
+        t.bind("<BackSpace>", self.on_backspace)
+        t.bind("<<Undo>>", self.on_undo)
+        t.bind("<<Redo>>", self.on_undo)
         t.bind("<Button-1>", self.on_click, add="+")
         t.bind("<Double-Button-1>", self.on_double)
         t.bind("<Control-Button-1>", self.on_ctrl_click)
@@ -1165,6 +1228,8 @@ class NoteWindow:
         mb.config(menu=m)
         btn(r, "Link", self.make_link, "Make the selected words a link to a web address or folder")
         btn(r, "Clear", self.clear_fmt, "Remove styling from the selected words")
+        btn(r, "•≡", lambda: self.toggle_list("bullet"), "Bulleted list (or type - and a space)")
+        btn(r, "1≡", lambda: self.toggle_list("num"), "Numbered list (or type 1. and a space)")
         r = row("INSERT")
         btn(r, "☐ Checkbox", self.insert_checks, "Insert checkbox lines (you can also type [] and a space)")
         btn(r, "→ Indent", lambda: self.indent(False), "Indent line (Tab)")
@@ -1514,7 +1579,8 @@ class NoteWindow:
         else:
             self.drag.config(text=first_line(n) if n["collapsed"] else "")
             self.drag.pack(side="left", fill="x", expand=True, padx=8, pady=5)
-        self.btn_edit.config(text="✔" if self.editing else "✎")
+        self.btn_edit.config(text="✔" if self.editing else "✎",
+                             image="" if self.editing or not self.pen else self.pen)
         self.show_btns(self.hover)
 
     def show_btns(self, v):
@@ -1592,6 +1658,7 @@ class NoteWindow:
         self.text.config(bg=self.tbg, fg=self.tfg, insertbackground=self.tfg, font=(n["font"], n["size"]))
         corner = shade(self.tbg, 1.5 if is_dark(self.tbg) else 0.92)
         self.btn_edit.config(bg=corner, fg=self.tfg, highlightbackground=edge, highlightcolor=edge)
+        self.pen = pen_picture(self.btn_edit, self.tfg)
         self.refresh_tags()
         self.refresh_hrs()
         if hasattr(self, "title_lbl"):
@@ -1645,6 +1712,7 @@ class NoteWindow:
                         t.tag_add(name, "%d.%d" % (ln, i), "%d.%d" % (ln, j))
                     i = j
         self.raise_tags()
+        self.hang_lines()
 
     def raise_tags(self):
         t = self.text
@@ -1952,6 +2020,8 @@ class NoteWindow:
         t.edit_reset()
         t.edit_modified(False)
         self.rescan()
+        self.nlines = self.line_count()
+        self.record_starts()
 
     def rescan(self):
         """Re-detect links and tick-box styling."""
@@ -1985,6 +2055,7 @@ class NoteWindow:
             self.text.edit_modified(False)
             if not self.loading:
                 self.touch()
+                self.queue_list()
                 if self.rescan_job:
                     self.win.after_cancel(self.rescan_job)
                 self.rescan_job = self.win.after(400, self.rescan)
@@ -1992,39 +2063,244 @@ class NoteWindow:
     def touch(self):
         self.set_status("Editing…")
 
+    def sel_lines(self):
+        """First and last line of the selection, or the cursor's line twice."""
+        t = self.text
+        if not t.tag_ranges("sel"):
+            a = int(t.index("insert").split(".")[0])
+            return a, a
+        a = int(t.index("sel.first").split(".")[0])
+        b = int(t.index("sel.last").split(".")[0])
+        if t.index("sel.last").endswith(".0") and b > a:
+            b -= 1
+        return a, b
+
     def indent(self, back):
         t = self.text
         if not self.editing:
             return "break"
-        if t.tag_ranges("sel"):
-            a = int(t.index("sel.first").split(".")[0])
-            b = int(t.index("sel.last").split(".")[0])
-            if t.index("sel.last").endswith(".0") and b > a:
-                b -= 1
-        else:
-            a = b = int(t.index("insert").split(".")[0])
-        for ln in range(a, b + 1):
-            if back:
-                line = t.get("%d.0" % ln, "%d.end" % ln)
-                k = 1 if line.startswith("\t") else min(4, len(line) - len(line.lstrip(" ")))
-                if k:
-                    t.delete("%d.0" % ln, "%d.%d" % (ln, k))
-            else:
-                t.insert("%d.0" % ln, "    ")
+        a, b = self.sel_lines()
+        listed = []
+        with self.one_undo():
+            for ln in range(a, b + 1):
+                old = list_item(self.line_text(ln))
+                if back:
+                    line = self.line_text(ln)
+                    k = 1 if line.startswith("\t") else min(4, len(line) - len(line.lstrip(" ")))
+                    if k:
+                        t.delete("%d.0" % ln, "%d.%d" % (ln, k))
+                else:
+                    t.insert("%d.0" % ln, "    ")
+                if old:
+                    listed.append(ln)
+                    self.relevel(ln, old)
+            if listed:
+                self.renumber(listed[0])
         return "break"
+
+    # ---- bullets and numbering: the marks are ordinary characters, like the tick boxes
+    def line_text(self, ln):
+        return self.text.get("%d.0" % ln, "%d.end" % ln)
+
+    def line_count(self):
+        return int(self.text.index("end-1c").split(".")[0])
+
+    @contextlib.contextmanager
+    def one_undo(self, new=True):
+        """Edits made inside undo with one Ctrl+Z (new=False: together with the edit just made)."""
+        t = self.text
+        if new:
+            t.edit_separator()
+        t.config(autoseparators=False)
+        try:
+            yield
+        finally:
+            t.config(autoseparators=True)
+            t.edit_separator()
+
+    def set_mark(self, ln, item, mark):
+        """Put `mark` in front of a line, in place of the mark of `item` if it has one."""
+        t = self.text
+        line = self.line_text(ln)
+        start = item["start"] if item else len(line) - len(line.lstrip(" \t"))
+        end = item["end"] if item else start
+        if line[start:end] == mark:
+            return
+        # the mark looks like the words after it; with no words yet it is left to follow the typing
+        tags = ((self.fmt_at("%d.%d" % (ln, end)) or ()),) if line[end:] else ()
+        at = "%d.%d" % (ln, start)
+        if end > start:
+            t.delete(at, "%d.%d" % (ln, end))
+        t.insert(at, mark, *tags)
+
+    def relevel(self, ln, old):
+        """A list line moved in or out: give it the mark of its new level."""
+        line = self.line_text(ln)
+        start = len(line) - len(line.lstrip(" \t"))
+        level = list_level(line[:start])
+        if level == old["level"] or old["kind"] == "check":
+            return
+        mark = (BULLETS[min(level, 2)] + " " if old["kind"] == "bullet"
+                else number_mark(1, level == 1, old["suffix"]))
+        self.set_mark(ln, {"start": start, "end": start + old["end"] - old["start"]}, mark)
+
+    def renumber(self, ln):
+        """Make the numbers of the list at line ln count up again. The first number of each level stays
+        as it was: it is remembered by a text mark, which survives when that line is deleted."""
+        t = self.text
+        last = self.line_count()
+        near = [x for x in (ln, ln + 1) if 1 <= x <= last and list_item(self.line_text(x))]
+        if not near:
+            return
+        a = b = near[0]
+        while a > 1 and list_item(self.line_text(a - 1)):
+            a -= 1
+        while b < last and list_item(self.line_text(b + 1)):
+            b += 1
+        kept = {}
+        for name, first in self.starts.items():
+            kept.setdefault(int(t.index(name).split(".")[0]), []).append(first)
+        pending, counts = {}, {}
+        for i in range(a, b + 1):
+            pending.update(kept.get(i, ()))
+            item = list_item(self.line_text(i))
+            level, number = item["level"], item["kind"] == "num"
+            for k in [k for k in counts if k > level or (k == level and not number)]:
+                del counts[k]
+            if not number:
+                continue
+            if level in counts:
+                n, letter, suffix = counts[level]
+                n += 1
+            else:
+                own = 1 if level else item["n"]  # a new sub-list starts at the beginning
+                n, letter, suffix = pending.pop(level, own), item["letter"], item["suffix"]
+            counts[level] = (n, letter, suffix)
+            self.set_mark(i, item, number_mark(n, letter, suffix))
+
+    def record_starts(self):
+        t = self.text
+        for name in self.starts:
+            t.mark_unset(name)
+        self.starts, seen = {}, set()
+        for ln in range(1, self.line_count() + 1):
+            item = list_item(self.line_text(ln))
+            if not item:
+                seen.clear()
+                continue
+            level, number = item["level"], item["kind"] == "num"
+            seen = {k for k in seen if k < level or (k == level and number)}
+            if number and level not in seen:
+                name = "ls%d" % ln
+                t.mark_set(name, "%d.0" % ln)
+                t.mark_gravity(name, "left")
+                self.starts[name] = (level, item["n"])
+                seen.add(level)
+
+    def unlist(self, ln):
+        """Take the mark off a line. Numbered items below it start again from 1."""
+        item = list_item(self.line_text(ln))
+        if not item:
+            return
+        self.text.delete("%d.%d" % (ln, item["start"]), "%d.%d" % (ln, item["end"]))
+        if item["kind"] == "num" and ln < self.line_count():
+            below = list_item(self.line_text(ln + 1))
+            if below and below["kind"] == "num" and below["level"] == item["level"]:
+                self.set_mark(ln + 1, below, number_mark(1, below["letter"], below["suffix"]))
+                self.renumber(ln + 1)
+
+    def toggle_list(self, kind):
+        """The list buttons: add the marks to the cursor's line or the selected lines, or take them off."""
+        if not self.editing:
+            return
+        a, b = self.sel_lines()
+        rows = [ln for ln in range(a, b + 1) if a == b or self.line_text(ln).strip()]
+        if not rows:
+            return
+        items = [list_item(self.line_text(ln)) for ln in rows]
+        off = all(item and item["kind"] == kind for item in items)
+        count = {}
+        with self.one_undo():
+            for ln, item in zip(rows, items):
+                if off:
+                    self.unlist(ln)
+                    continue
+                line = self.line_text(ln)
+                level = list_level(line[:len(line) - len(line.lstrip(" \t"))])
+                if kind == "bullet":
+                    self.set_mark(ln, item, BULLETS[min(level, 2)] + " ")
+                elif not item or item["kind"] != "num":
+                    count[level] = count.get(level, 0) + 1
+                    self.set_mark(ln, item, number_mark(count[level], level == 1, "."))
+            if not off:
+                self.renumber(rows[0])
+        self.text.focus_set()
+        self.text.see("insert")
+
+    def queue_list(self):
+        if not self.list_job:
+            self.list_job = self.win.after_idle(self.list_changed)
+
+    def list_changed(self):
+        """After a change: count again if lines came or went, and keep wrapped lines in place."""
+        self.list_job = None
+        count = self.line_count()
+        if self.editing and not self.undoing and count != self.nlines:
+            with self.one_undo(new=False):
+                self.renumber(int(self.text.index("insert").split(".")[0]))
+        self.nlines, self.undoing = count, False
+        self.record_starts()
+        self.hang_lines()
+
+    def on_undo(self, e):
+        self.undoing = True  # what comes back is already numbered as it was
+        self.queue_list()
+
+    def hang_lines(self):
+        """A long list item wraps under its own words, not under its mark."""
+        t, n = self.text, self.n
+        for name in self.hang_tags:
+            t.tag_remove(name, "1.0", "end")
+        for ln in range(1, self.line_count() + 1):
+            line = self.line_text(ln)
+            item = list_item(line)
+            if not item:
+                continue
+            d = json.loads((self.fmt_at("%d.%d" % (ln, item["start"])) or "f:{}")[2:])
+            font = [d.get("family", n["font"]), d.get("size", n["size"])]
+            style = " ".join(k for k in ("bold", "italic") if d.get(k))
+            if style:
+                font.append(style)
+            px = int(t.tk.call("font", "measure", tuple(font), "-displayof", t,
+                               line[:item["end"]].expandtabs(4)))
+            name = "hang%d" % px
+            if name not in self.hang_tags:
+                t.tag_configure(name, lmargin2=px)
+                self.hang_tags.add(name)
+            t.tag_add(name, "%d.0" % ln, "%d.0" % (ln + 1))
 
     def on_return(self, e):
         t = self.text
         if not self.editing or t.tag_ranges("sel"):
             return None
         line = t.get("insert linestart", "insert lineend")
-        col = int(t.index("insert").split(".")[1])
-        m = CHECK_RE.match(line)
-        if m and col >= len(m.group(1)) + 2:
-            if m.group(3).strip() == "" and t.compare("insert", "==", "insert lineend"):
-                t.delete("insert linestart", "insert lineend")
-            else:
-                t.insert("insert", "\n" + m.group(1) + "☐ ")
+        ln, col = (int(x) for x in t.index("insert").split("."))
+        item = list_item(line)
+        if item:
+            with self.one_undo():
+                if col < item["end"]:  # in front of the words: push the whole item down
+                    t.insert("insert linestart", "\n")
+                elif not line[item["end"]:].strip():  # Enter on an empty item: out one level, or out
+                    if item["level"]:
+                        self.indent(True)
+                    else:
+                        self.unlist(ln)
+                else:
+                    mark = ("☐ " if item["kind"] == "check" else
+                            line[item["start"]:item["end"]] if item["kind"] == "bullet" else
+                            number_mark(item["n"] + 1, item["letter"], item["suffix"]))
+                    t.insert("insert", "\n" + line[:item["start"]] + mark)
+                    self.renumber(ln + 1)
             t.see("insert")
             return "break"
         ws = re.match(r"^(\s+)", line)
@@ -2034,14 +2310,41 @@ class NoteWindow:
             return "break"
         return None
 
-    def on_space(self, e):
+    def on_backspace(self, e):
+        """Right after a mark, Backspace takes the whole mark off."""
         t = self.text
-        if not self.editing:
-            return
-        m = re.match(r"^(\s*)\[ ?\] $", t.get("insert linestart", "insert"))
-        if m:
-            t.delete("insert linestart", "insert")
-            t.insert("insert", m.group(1) + "☐ ")
+        if not self.editing or t.tag_ranges("sel"):
+            return None
+        ln, col = (int(x) for x in t.index("insert").split("."))
+        item = list_item(self.line_text(ln))
+        if not item or col != item["end"]:
+            return None
+        with self.one_undo():
+            self.unlist(ln)
+        return "break"
+
+    def on_space(self, e):
+        """"- " or "* " starts a bullet, "[] " a tick box, and "1. " joins the numbers above."""
+        t = self.text
+        if not self.editing or t.tag_ranges("sel"):
+            return None
+        ln = int(t.index("insert").split(".")[0])
+        before = t.get("insert linestart", "insert")
+        box = re.match(r"^(\s*)\[ ?\]$", before)
+        dash = re.match(r"^([ \t]*)[-*]$", before)
+        number = re.match(r"^[ \t]*[0-9]{1,3}[.)]$", before)
+        if not (box or dash or number):
+            return None
+        t.insert("insert", " ")
+        with self.one_undo():  # its own step, so Ctrl+Z gives back exactly what was typed
+            if number:
+                self.renumber(ln)
+            else:
+                mark = "☐ " if box else BULLETS[min(list_level(dash.group(1)), 2)] + " "
+                t.delete("%d.%d" % (ln, len((box or dash).group(1))), "insert")
+                t.insert("insert", mark)
+        t.see("insert")
+        return "break"
 
     def checkbox_at(self, e):
         t = self.text

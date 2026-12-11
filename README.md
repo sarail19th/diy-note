@@ -22,7 +22,7 @@ python -m pip install pillow
 
 - Translucent notes with per-note opacity, kept behind other windows unless "Always on top" is set
 - Multiple notes with optional header and date, collapse, resize, view mode and edit mode
-- Per-word formatting, checkboxes, indent, horizontal line, emoji picker
+- Per-word formatting, checkboxes, bulleted and numbered lists, indent, horizontal line, emoji picker
 - Links and folder paths (Ctrl+click in view mode)
 - Themes and picture backgrounds
 - Note groups, opened and closed from a translucent tab at the right screen edge (one tab with a list, or a tab per group)
