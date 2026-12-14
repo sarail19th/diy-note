@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The .exe build (build_exe.bat) is now a folder, dist\DeskNote, with the note-and-pin icon; it opens in about 2 seconds, where a single file took about 12. Uninstall removes the whole folder, and keeps any other file you put in it
-- The .exe folder includes "Read me first.txt": how to install, use, update and uninstall it
+- The .exe folder includes "README.txt": how to install, use, update and uninstall it
 - Bulleted and numbered lists: the •≡ and 1≡ buttons on the FORMAT row, or type "- " or "1. " at the start of a line; Enter continues the list, Enter on an empty item ends it, Tab and Shift+Tab move a level (sub-items are a, b, c), numbers count again when items are added or removed, and a long item wraps under its own words
 - The edit button's pencil points the way a right hand holds it
 - Make wallpaper ("This note & app" tab): a desktop picture with cards to sort notes on. Choose 2 to 6 columns and 1 to 3 rows, name each card (Thai works), give a card its own header and background colour, pick a colour and pattern or one of the four themes, and leave room for desktop icons; save setups under your own names. Save picture writes a PNG at screen size, which you set as your background; DeskNote does not change it

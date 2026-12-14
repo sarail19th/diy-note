@@ -4,7 +4,17 @@ Translucent sticky notes for the Windows desktop. Python 3 + tkinter, in a singl
 
 ![DeskNote notes sorted on a wallpaper with To do, Doing and Done cards, with group tabs at the right edge of the screen](docs/desktop.png)
 
-## Run
+## Download
+
+For Windows 10 or 11, 64-bit. Nothing else to install.
+
+1. Download [DeskNote.zip](DeskNote.zip?raw=true).
+2. Right-click the zip and choose **Extract All**. Do not run it from inside the zip.
+3. Put the folder somewhere it can stay, and double-click `DeskNote.exe`.
+
+The program is not signed, so Windows may warn before the first run: choose **More info**, then **Run anyway**. `README.txt` in the folder explains how to use it.
+
+## Run from source
 
 Double-click `desknote.pyw`, or:
 
@@ -46,7 +56,7 @@ Notes are saved every 3 seconds to `~/.desknote/data.json`, with a `.bak` copy. 
 
 ## Build an .exe
 
-Run `build_exe.bat`. It installs PyInstaller and Pillow into `build\env`, leaving your own Python as it is, then writes the folder `dist\DeskNote`, with `DeskNote.exe`, `_internal` and `Read me first.txt` (the instructions for whoever gets it) in it.
+Run `build_exe.bat`. It installs PyInstaller and Pillow into `build\env`, leaving your own Python as it is, then writes the folder `dist\DeskNote`, with `DeskNote.exe`, `_internal` and `README.txt` (the instructions for whoever gets it, copied from `packaging`) in it.
 
 To share it, zip the whole folder. On the other PC, unzip it where it can stay and run `DeskNote.exe`, which needs `_internal` beside it. If you move the folder later, turn Start with Windows and the New menu entry off and on again. The program is not signed, so Windows may warn before the first run.
 
