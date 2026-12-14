@@ -2,7 +2,7 @@
 
 Translucent sticky notes for the Windows desktop. Python 3 + tkinter, in a single file: `desknote.pyw`.
 
-The name is provisional.
+![DeskNote notes sorted on a wallpaper with To do, Doing and Done cards, with group tabs at the right edge of the screen](docs/desktop.png)
 
 ## Run
 
@@ -29,6 +29,16 @@ python -m pip install pillow
 - Wallpaper maker: a desktop picture with up to 18 named cards to sort notes on, saved as a PNG that you set as the Windows background yourself (needs Pillow)
 - Default English and Thai fonts for new notes
 - Trash (30 days), backup, startup toggle, uninstall
+
+## Screenshots
+
+Editing a note:
+
+<img src="docs/editing.png" alt="A note in edit mode, with the Format, Insert and Note toolbar" width="500">
+
+Wallpaper maker:
+
+<img src="docs/wallpaper-maker.png" alt="The wallpaper maker, with choices for cards, background, names and colours" width="800">
 
 ## Data
 
