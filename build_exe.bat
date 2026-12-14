@@ -12,6 +12,8 @@ build\env\Scripts\python.exe -c "import runpy; runpy.run_path('desknote.pyw', ru
 if errorlevel 1 goto fail
 build\env\Scripts\python.exe -m PyInstaller --noconfirm --onedir --windowed --name DeskNote --icon "%~dp0build\desknote.ico" --specpath build desknote.pyw
 if errorlevel 1 goto fail
+copy /y "Read me first.txt" "dist\DeskNote\" >nul
+if errorlevel 1 goto fail
 echo.
 echo Done. Your program is in the folder:  %~dp0dist\DeskNote
 echo Zip the whole folder to share it. On the other PC, unzip it and double-click DeskNote.exe.

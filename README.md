@@ -36,7 +36,7 @@ Notes are saved every 3 seconds to `~/.desknote/data.json`, with a `.bak` copy. 
 
 ## Build an .exe
 
-Run `build_exe.bat`. It installs PyInstaller and Pillow into `build\env`, leaving your own Python as it is, then writes the folder `dist\DeskNote`, with `DeskNote.exe` and `_internal` in it.
+Run `build_exe.bat`. It installs PyInstaller and Pillow into `build\env`, leaving your own Python as it is, then writes the folder `dist\DeskNote`, with `DeskNote.exe`, `_internal` and `Read me first.txt` (the instructions for whoever gets it) in it.
 
 To share it, zip the whole folder. On the other PC, unzip it where it can stay and run `DeskNote.exe`, which needs `_internal` beside it. If you move the folder later, turn Start with Windows and the New menu entry off and on again. The program is not signed, so Windows may warn before the first run.
 
