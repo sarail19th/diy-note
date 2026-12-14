@@ -183,6 +183,16 @@ def launch_parts():
     return [pyw, os.path.abspath(__file__)]
 
 
+def bundle_dir():
+    """The _internal folder beside a folder-style DeskNote.exe, else None."""
+    if not getattr(sys, "frozen", False):
+        return None
+    libs = os.path.abspath(getattr(sys, "_MEIPASS", ""))
+    home = os.path.dirname(os.path.abspath(sys.executable))
+    beside = os.path.normcase(os.path.dirname(libs)) == os.path.normcase(home)
+    return libs if beside and os.path.basename(libs) == "_internal" else None
+
+
 def set_startup(on):
     p = startup_path()
     if not on:
@@ -4653,11 +4663,12 @@ class App:
         top.title("Uninstall DeskNote")
         top.attributes("-topmost", True)
         top.resizable(False, False)
+        what = "Delete the program and its _internal folder" if bundle_dir() else "Delete the program file"
         ttk.Label(top, wraplength=440, justify="left", text=(
             "This will:\n  1. Stop DeskNote from starting with Windows and remove its New menu entry\n"
             "  2. Close DeskNote\n"
-            "  3. Delete the program file:\n       %s\n\nYour %d note(s) and pictures stay in:\n       %s"
-            % (prog, n_notes, APP_DIR))).pack(padx=14, pady=(12, 6), anchor="w")
+            "  3. %s:\n       %s\n\nYour %d note(s) and pictures stay in:\n       %s"
+            % (what, prog, n_notes, APP_DIR))).pack(padx=14, pady=(12, 6), anchor="w")
         wipe = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="Also delete my notes and pictures (cannot be undone)", variable=wipe).pack(
             padx=14, anchor="w")
@@ -4688,9 +4699,15 @@ class App:
         """Delete the program (and optionally the notes), then close."""
         extras = [OLD_CFG] if wipe else []
         if IS_WIN:
-            lines = ["@echo off", "set n=0", ":retry", "ping -n 2 127.0.0.1 >nul",
-                     'del /f /q "%s"' % prog, 'if exist "%s" (' % prog,
-                     "  set /a n+=1", "  if %n% LSS 15 goto retry", ")"]
+            lines = ["@echo off", "set n=0", ":retry", "ping -n 2 127.0.0.1 >nul", 'del /f /q "%s"' % prog]
+            libs, left = bundle_dir(), [prog]
+            if libs:  # only once the .exe is gone, so nothing is taken from under a running copy
+                lines.append('if not exist "%s" rmdir /s /q "%s"' % (prog, libs))
+                left.append(libs)
+            lines += ['if exist "%s" goto again' % x for x in left]
+            lines += ["goto done", ":again", "set /a n+=1", "if %n% LSS 15 goto retry", ":done"]
+            if libs:  # no /s: the folder goes only if nothing else is in it
+                lines.append('rmdir "%s"' % os.path.dirname(prog))
             if wipe:
                 lines.append('rmdir /s /q "%s"' % APP_DIR)
                 lines += ['del /f /q "%s"' % x for x in extras]
@@ -4698,7 +4715,8 @@ class App:
             cmd = os.path.join(os.environ.get("TEMP", APP_DIR), "desknote_uninstall.cmd")
             with open(cmd, "w") as f:
                 f.write("\r\n".join(lines) + "\r\n")
-            subprocess.Popen('cmd /c "%s"' % cmd, creationflags=0x08000000 | 0x00000200, close_fds=True)
+            subprocess.Popen('cmd /c "%s"' % cmd, creationflags=0x08000000 | 0x00000200, close_fds=True,
+                             cwd=os.path.dirname(cmd))  # not in the folder that is being removed
         else:
             for x in [prog] + extras:
                 try:
